@@ -1,0 +1,8 @@
+PROGRESS (lostfound fixes). ag updates this file after every step.
+Done earlier: T0, T0b, T1, T2, T3, T4, T5 (merged to main). T6 (commit 46701e9) must be merged before Chunk 1 starts.
+CHUNK1 START COMMIT: 9de3329 Merge pull request #28 from keerthanmarnaddynun-commits/dept-fixes
+
+T7  | DONE | 527d213 | college email rule and honest verification errors
+T7b | DONE | d0d31f3 | manual verify script
+T8  | DONE | f17aa98 | single custody location control
+T13 | DONE | d011f65 | server-side custody filter for faculty list

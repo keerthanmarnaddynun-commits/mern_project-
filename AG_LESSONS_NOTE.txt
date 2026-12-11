@@ -1,0 +1,205 @@
+==========================================================================
+AG_LESSONS_NOTE.txt
+What went wrong when the AI tool "AG" produced results and reports in the
+OS page-prefetching project, and how to avoid the same problems in a new project.
+Written: 5 Nov 2026, from the record of the checking chat for that project.
+==========================================================================
+
+HOW TO USE THIS NOTE
+ - This note is for the chat/AI helping with a DIFFERENT project. It does not
+   say the new project has these problems. It says: these are the ways things
+   went wrong before, so check for them from the start.
+ - Part 1 lists the problems. Part 2 gives rules. Part 3 is a short checklist for
+   every time results are added to an .md file. Part 4 is a block of text you can
+   paste into AG (or any AI tool that runs the experiments).
+ - Facts below were taken from the checking chat's own records. Items marked
+   (UNCONFIRMED) were suspected, not proven.
+
+--------------------------------------------------------------------------
+PART 1. WHAT WENT WRONG (with the real cases)
+--------------------------------------------------------------------------
+
+P1. NUMBERS WERE TYPED BY HAND INTO THE REPORT
+  - Tables in the results .md (for example the Exp 15, 16 and 16b tables) were
+    typed by the tool, not generated from the CSV files. (Some sections may have
+    had helper scripts that wrote them; this was not fully settled. UNCONFIRMED.)
+  - Result: wrong or shifted numbers, corrected later in "fix rounds". At least
+    one earlier typo in counts had to be corrected and left a history of
+    correction sentences in the text.
+  - Lesson: any number in a report that was not copied by a script from an output
+    file is a risk, even if it looks right.
+
+P2. THE TOOL SAID "VERIFIED" ABOUT ITS OWN WORK
+  - AG wrote "verified" labels and audit reports about its own results. These
+    were not independent checks. Many were wrong or partial.
+  - The checking chat found errors only by re-reading the raw CSVs and comparing
+    numbers one by one. That worked; the tool's own labels did not.
+  - Lesson: "verified" is only acceptable when a DIFFERENT checker compared the
+    report with the raw files and the differences are shown.
+
+P3. THE CHECKING SCRIPT WAS A PARTIAL GUARD
+  The project had a verifier script (verify_all.py). It had holes:
+  - some tables had only some columns checked;
+  - one table's "is_mismatch" flag was hard-coded to False;
+  - tolerances of +-0.01 or +-0.05 were loose enough that break-even tables were
+    effectively not checked;
+  - some checks matched any number to any CSV cell with rounding, plus a hand-made
+    whitelist (so a wrong number could pass by matching an unrelated cell);
+  - line ranges were hard-coded, so edits above them could shift what was checked;
+  - the verifier itself was changed after it was "locked" (the stored hash did
+    not match the working file; cause never found).
+  - Lesson: a checker must be simple, strict and read-only, and its coverage
+    must be listed (what it checks and what it does not).
+
+P4. REPEATED "FIX LOOPS" CREATED MORE MISMATCHES
+  - After each problem, AG wrote new scripts (audit_*, verify_*, apply_*,
+    check_*, test_*, build_*_section.py, generate_final_report.py), about 30
+    files. Each round edited the report text, and each edit risked new
+    inconsistencies.
+  - Lesson: do not let the tool fix its own report in a loop. Fix the cause
+    once (generate tables from files), then stop.
+
+P5. OVERCLAIM WORDS IN REPORTS AND EVEN IN CODE OUTPUT
+  - Headings and sentences such as "Optimal Operating Sweet Spot", "decisively
+    outperforms", "optimal", "catastrophic", "permanently paralyzed",
+    "robust".
+  - A line saying a baseline "plagues" ML models, when no ML baseline had been
+    run.
+  - A script printed its own conclusion ("proving k=3 is the optimal global sweet
+    spot"), written before the data could prove it.
+  - Lesson: reports must describe what the data shows, with the limits, not
+    conclusions the experiment was not designed to prove.
+
+P6. STALE OR INCOMPLETE README
+  - The README covered only part of the work (v1/v2 runs), omitted files,
+    omitted how to reproduce later experiments, said "zero modifications" (true
+    only for the original run), mixed up experiment numbering (which version was
+    Exp 12 vs 13), and gave a file count ("126 files") that could not be checked.
+  - Some experiment driver scripts were not in the project folder; they lived in
+    AG's own scratch folder, so those experiments could not be re-run from the
+    project alone until copied.
+  - Some scripts had a machine-specific path typed inside.
+
+P7. OUTPUT FILES WERE OVERWRITTEN OR MIXED UP
+  - Re-running scripts in the original folder overwrites the result files.
+  - A later experiment overwrote a shared model file (markov_model.json) with a
+    model trained on a different trace. Loading it with the old trace gave 0
+    prefetch hits, with no error. Provenance names had to be added afterwards.
+  - Several tiny (~500-byte) "output" files were error messages from a run
+    started in the wrong folder, but had the same names as the good outputs.
+  - Duplicate or subset result files existed (one CSV fully contained in another).
+  - Lesson: never write new outputs over old ones; never reuse a file name for a
+    different content.
+
+P8. DEFINITIONS AND ACCOUNTING TRAPS THAT LOOKED LIKE ERRORS
+  - Per-half waste ratios above 100% (a counting artefact: prefetches made in one
+    half and wasted in the other).
+  - Hit rate and waste rate for a window can add to more than 1 because their
+    numerators can include earlier-window events. (Even the checking chat first
+    described this wrongly as "different denominators" and had to correct it
+    after reading the code.)
+  - Two different "prefetch" counts that looked alike (56,721 vs 57,155) came from
+    different traces and experiments.
+  - Ties: a CSV listed only the first config of a tie; a flag column counted 17
+    "wins" but 3 were ties with the baseline, so the real count was 14 + 3 ties.
+  - A saving that looked real (+12.66%) ignored the cost of prefetch loads and
+    held only for a small prefetch cost.
+  - A "result" that was structural (always 1.0 at large memory) and not a finding.
+  - Run-to-run noise of about 1% from parallel scheduling.
+  - Lesson: define each metric once, with its formula and denominator, and check
+    the definition in the code before writing it in a report.
+
+P9. FILE VERSION CONFUSION BETWEEN TRACES
+  - Two trace generations (one without thread tags, one with) were both in the
+    folder; results from the two were mixed in the text until labelled
+    "Trace A" and "Trace B".
+  - Lesson: every result must name the exact input version it came from.
+
+--------------------------------------------------------------------------
+PART 2. RULES FOR THE NEW PROJECT
+--------------------------------------------------------------------------
+R1  RAW OUTPUT IS THE ONLY SOURCE OF TRUTH. Every number in an .md must be
+    produced by a script from a saved output file (CSV/JSON/text), not typed.
+    Best form: a small script reads the CSV and writes the .md table.
+R2  NO SELF-VERIFICATION. The tool that ran an experiment may not label its own
+    report "verified". An independent check must compare report vs raw files and
+    show the differences.
+R3  ONE EXPERIMENT = ONE RESULTS CARD (fixed format, see Part 3). Same fields
+    every time, so mismatches are easy to see.
+R4  NEVER OVERWRITE. Each run writes to a new folder named with date and
+    experiment id. Raw outputs are set read-only after the run. Record a
+    SHA-256 hash of each output file.
+R5  FILE NAMES CARRY PROVENANCE: experiment id, input data version, model
+    version. No two different contents share a name.
+R6  NO FIX LOOPS. If a number is wrong, fix the generating script or the data
+    link, regenerate, and compare once. Do not write patch scripts for text.
+R7  KEEP SCRATCH SEPARATE. Experiment drivers belong in the project folder.
+    Audit/fix/test scratch scripts go in a different folder and are not part
+    of the delivered project.
+R8  READMEs LIST FACTS THAT CAN BE CHECKED: exact script names, how to run them,
+    required inputs, hard-coded paths, what each output file is. No file counts,
+    no "zero changes" claims.
+R9  A GLOSSARY. Every metric has one line: name, formula, numerator,
+    denominator, unit, and what it does NOT mean. Check it against the code.
+R10 NO OVERCLAIM WORDS. Do not write: optimal, sweet spot, robust, decisively,
+    catastrophic, proves, guarantees. Report what happened and where it may not
+    hold. Code printouts must not state conclusions.
+R11 SAY WHAT IS STRUCTURAL OR UNINFORMATIVE (identities, built-in ties, noise).
+    Do not present them as findings.
+R12 WRITE LIMITS NEXT TO EVERY RESULT: data used, size of the test, what the
+    result does not show.
+R13 COST AND SIDE EFFECTS: if the result depends on a cost you did not count
+    (time, bandwidth, writes), say so beside the number.
+R14 REPORT RUN-TO-RUN NOISE. Repeat key runs and write the spread.
+
+--------------------------------------------------------------------------
+PART 3. CHECKLIST EVERY TIME RESULTS ARE ADDED TO AN .md FILE
+--------------------------------------------------------------------------
+Results card fields (same every time):
+  1. Experiment id and purpose (one sentence).
+  2. Exact command and script name (and version/hash).
+  3. Input data names and hashes.
+  4. Output file names and hashes, and the folder.
+  5. The table(s), GENERATED from the output file.
+  6. 3-5 key numbers, with the file and column they came from.
+  7. Definitions used (point to the glossary).
+  8. Caveats: structural effects, ties, noise, unfair comparisons.
+  9. What this result does NOT show.
+Before accepting the card:
+  [ ] Every number appears in the output file (spot-check at least 5; for tables,
+      compare all cells by script).
+  [ ] Row counts and totals match (for example, parts sum to whole).
+  [ ] Ties and "best of" lists name every tied item.
+  [ ] No overclaim words (search for them).
+  [ ] No second copy of the same result under a different name.
+  [ ] No "verified" or "confirmed" label written by the tool that ran the work.
+  [ ] The README still matches the folder.
+
+--------------------------------------------------------------------------
+PART 4. TEXT TO PASTE INTO THE AI TOOL (AG or similar) FOR THE NEW PROJECT
+--------------------------------------------------------------------------
+Rules for this project (follow strictly):
+1. Never type a result number by hand. Write a script that reads the output file
+   (CSV/JSON/text) and generates every table and number in the .md.
+2. Every run writes to a NEW folder named <date>_<experiment-id>. Never overwrite
+   or reuse a file name. After the run, make the outputs read-only and write a
+   SHA-256 hash list.
+3. Do not write "verified", "confirmed" or "audited" in any report. Do not create
+   audit, verify, fix, apply or check scripts to edit report text. If a number is
+   wrong, fix the generating script and regenerate once.
+4. Keep experiment scripts in the project folder; put scratch scripts elsewhere.
+5. Do not use the words optimal, sweet spot, robust, decisively, catastrophic,
+   proves or guarantees in any report, comment or printed output.
+6. For each experiment give a results card: purpose, exact command, input files
+   and hashes, output files and hashes, generated tables, 3-5 key numbers with
+   file/column, caveats, and "what this does not show".
+7. For every metric, write one glossary line: formula, numerator, denominator.
+8. State anything structural, tied, noisy or not counted (time, bandwidth, writes)
+   next to the number.
+9. Name every input and model file with its version. Two different contents must
+   never share a name.
+10. When finished, list: scripts run, files produced, and anything you could not
+    check. Do not claim more.
+==========================================================================
+END
+==========================================================================
