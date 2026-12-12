@@ -78,7 +78,11 @@ const getItems = async (req, res) => {
 
     if (custodyStatus !== undefined) {
       const allowedCustodyStatuses = Item.schema.path('custodyStatus')?.enumValues || [];
-      if (typeof custodyStatus !== 'string' || !allowedCustodyStatuses.includes(custodyStatus)) {
+      if (
+        typeof custodyStatus !== 'string' ||
+        custodyStatus === 'rejected' ||
+        !allowedCustodyStatuses.includes(custodyStatus)
+      ) {
         return res.status(400).json({ message: 'Invalid custodyStatus parameter' });
       }
       query.custodyStatus = custodyStatus;
@@ -518,6 +522,34 @@ const createItem = async (req, res) => {
   }
 };
 
+const LOCKED_CUSTODY_STATUSES = [
+  'department_received',
+  'ready_for_pickup',
+  'recall_pending',
+  'returned',
+];
+
+const ITEM_LOCKED_MESSAGE =
+  'This item can no longer be edited or deleted because a claim or department record depends on it.';
+
+async function isItemLocked(item) {
+  if (
+    item.status === 'resolved' ||
+    item.is_resolved === true ||
+    item.isDisputed === true ||
+    LOCKED_CUSTODY_STATUSES.includes(item.custodyStatus)
+  ) {
+    return true;
+  }
+  const hasFoundClaim = await Claim.exists({ itemId: item._id });
+  if (hasFoundClaim) return true;
+  const hasLostClaim = await Claim.exists({
+    lostItemId: item._id,
+    status: { $in: ['pending', 'approved'] },
+  });
+  return Boolean(hasLostClaim);
+}
+
 const updateItem = async (req, res) => {
   try {
     const { id } = req.params;
@@ -547,6 +579,10 @@ const updateItem = async (req, res) => {
       (item.reporter && item.reporter.toString() === req.user._id.toString());
     if (!isOwner && req.user.role !== 'admin') {
       return res.status(403).json({ message: 'Not authorized to modify this record' });
+    }
+
+    if (req.user.role !== 'admin' && (await isItemLocked(item))) {
+      return res.status(409).json({ message: ITEM_LOCKED_MESSAGE });
     }
 
     const validation = validateItemFields(req.body, { partial: true });
@@ -628,6 +664,10 @@ const deleteItem = async (req, res) => {
       (item.reporter && item.reporter.toString() === req.user._id.toString());
     if (!isOwner && req.user.role !== 'admin') {
       return res.status(403).json({ message: 'Not authorized to modify this record' });
+    }
+
+    if (req.user.role !== 'admin' && (await isItemLocked(item))) {
+      return res.status(409).json({ message: ITEM_LOCKED_MESSAGE });
     }
 
     await item.deleteOne();
@@ -714,6 +754,10 @@ const confirmItemReceipt = async (req, res) => {
       return res.status(404).json({ message: 'Item not found' });
     }
 
+    if (item.type !== 'found' || item.custodyStatus !== 'awaiting_confirmation') {
+      return res.status(409).json({ message: 'This item is not awaiting confirmation.' });
+    }
+
     item.custodyStatus = 'department_received';
     await item.save();
 
@@ -748,6 +792,10 @@ const denyItemReceipt = async (req, res) => {
     const item = await Item.findById(id);
     if (!item) {
       return res.status(404).json({ message: 'Item not found' });
+    }
+
+    if (item.type !== 'found' || item.custodyStatus !== 'awaiting_confirmation') {
+      return res.status(409).json({ message: 'This item is not awaiting confirmation.' });
     }
 
     item.custodyStatus = 'rejected';

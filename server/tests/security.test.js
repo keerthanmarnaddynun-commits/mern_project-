@@ -1557,5 +1557,396 @@ describe('Security & Access Control Integration Tests', () => {
       expect(sortMock).toHaveBeenCalledWith({ createdAt: -1 });
     });
   });
+
+  describe('Test Suite 12: T13c Hide Rejected Items from Public List', () => {
+    it('should reject custodyStatus=rejected query parameter with 400', async () => {
+      const response = await request(app).get('/api/items?custodyStatus=rejected');
+      expect(response.status).toBe(400);
+      expect(response.body).toHaveProperty('message', 'Invalid custodyStatus parameter');
+    });
+  });
+
+  describe('Test Suite 13: T9 Claim Delete and Resubmit Rules', () => {
+    const claimId = '507f1f77bcf86cd799439071';
+    const ownLostItemId = '507f1f77bcf86cd799439072';
+    const otherLostItemId = '507f1f77bcf86cd799439073';
+    const foundItemId = '507f1f77bcf86cd799439074';
+
+    const mockClaimQuery = (doc) => ({
+      populate: jest.fn().mockResolvedValue(doc),
+    });
+
+    it('should allow owner to delete pending claim with retryCount 0', async () => {
+      const deleteOne = jest.fn().mockResolvedValue({ acknowledged: true, deletedCount: 1 });
+      Claim.findById.mockResolvedValueOnce({
+        _id: claimId,
+        claimant: userAId,
+        status: 'pending',
+        retryCount: 0,
+        deleteOne,
+      });
+
+      const response = await request(app)
+        .delete(`/api/claims/${claimId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(deleteOne).toHaveBeenCalled();
+    });
+
+    it('should reject deleting a rejected claim for non-admin with 409', async () => {
+      const deleteOne = jest.fn();
+      Claim.findById.mockResolvedValueOnce({
+        _id: claimId,
+        claimant: userAId,
+        status: 'rejected',
+        retryCount: 0,
+        deleteOne,
+      });
+
+      const response = await request(app)
+        .delete(`/api/claims/${claimId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This claim can no longer be deleted.');
+      expect(deleteOne).not.toHaveBeenCalled();
+    });
+
+    it('should reject deleting a pending claim with retryCount > 0 for non-admin with 409', async () => {
+      const deleteOne = jest.fn();
+      Claim.findById.mockResolvedValueOnce({
+        _id: claimId,
+        claimant: userAId,
+        status: 'pending',
+        retryCount: 1,
+        deleteOne,
+      });
+
+      const response = await request(app)
+        .delete(`/api/claims/${claimId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This claim can no longer be deleted.');
+      expect(deleteOne).not.toHaveBeenCalled();
+    });
+
+    it('should allow admin to delete a rejected claim', async () => {
+      const deleteOne = jest.fn().mockResolvedValue({ acknowledged: true, deletedCount: 1 });
+      Claim.findById.mockResolvedValueOnce({
+        _id: claimId,
+        claimant: userAId,
+        status: 'rejected',
+        retryCount: 1,
+        deleteOne,
+      });
+
+      const response = await request(app)
+        .delete(`/api/claims/${claimId}`)
+        .set('Cookie', [adminCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(deleteOne).toHaveBeenCalled();
+    });
+
+    it('should reject resubmitting a non-rejected claim for non-admin with 409', async () => {
+      const save = jest.fn();
+      Claim.findById.mockReturnValueOnce(
+        mockClaimQuery({
+          _id: claimId,
+          claimant: userAId,
+          itemId: { _id: foundItemId, custodyStatus: 'department_received' },
+          lostItemId: ownLostItemId,
+          status: 'pending',
+          retryCount: 0,
+          isPermanentlyRejected: false,
+          save,
+        })
+      );
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/resubmit`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ lostItemId: ownLostItemId });
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'Only a rejected claim can be resubmitted.');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should reject resubmitting with another user lost report with 400', async () => {
+      const save = jest.fn();
+      Item.findByIdAndUpdate = jest.fn();
+      Claim.findById.mockReturnValueOnce(
+        mockClaimQuery({
+          _id: claimId,
+          claimant: userAId,
+          itemId: { _id: foundItemId, custodyStatus: 'department_received' },
+          lostItemId: ownLostItemId,
+          status: 'rejected',
+          retryCount: 0,
+          isPermanentlyRejected: false,
+          save,
+        })
+      );
+      Item.findById.mockResolvedValueOnce({
+        _id: otherLostItemId,
+        postedBy: userBId,
+        type: 'lost',
+        status: 'pending',
+        is_resolved: false,
+      });
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/resubmit`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ lostItemId: otherLostItemId });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toHaveProperty('message', 'Select one of your own open lost reports.');
+      expect(Item.findByIdAndUpdate).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should allow resubmitting a rejected claim with own open hidden lost report', async () => {
+      const save = jest.fn().mockResolvedValue(true);
+      Item.findByIdAndUpdate = jest.fn().mockResolvedValue(true);
+      Claim.findById.mockReturnValueOnce(
+        mockClaimQuery({
+          _id: claimId,
+          claimant: userAId,
+          itemId: { _id: foundItemId, custodyStatus: 'department_received' },
+          lostItemId: ownLostItemId,
+          status: 'rejected',
+          retryCount: 0,
+          isPermanentlyRejected: false,
+          save,
+        })
+      );
+      Item.findById.mockResolvedValueOnce({
+        _id: ownLostItemId,
+        postedBy: userAId,
+        type: 'lost',
+        status: 'pending',
+        is_resolved: false,
+        isHidden: true,
+      });
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/resubmit`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ reasonText: 'Added extra details' });
+
+      expect(response.status).toBe(200);
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledWith(ownLostItemId, { isHidden: false });
+      expect(save).toHaveBeenCalled();
+    });
+  });
+
+  describe('Test Suite 14: T10 Lock Items That Others Depend On', () => {
+    const lockedItemId = '507f1f77bcf86cd799439081';
+    const expectedMsg =
+      'This item can no longer be edited or deleted because a claim or department record depends on it.';
+
+    it('should block non-admin updateItem when custodyStatus is department_received with 409', async () => {
+      const save = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: lockedItemId,
+        postedBy: userAId,
+        type: 'found',
+        status: 'pending',
+        is_resolved: false,
+        isDisputed: false,
+        custodyStatus: 'department_received',
+        save,
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${lockedItemId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ title: 'Updated Title' });
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', expectedMsg);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should block non-admin deleteItem when a claim exists with itemId with 409', async () => {
+      const deleteOne = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: lockedItemId,
+        postedBy: userAId,
+        type: 'found',
+        status: 'pending',
+        is_resolved: false,
+        isDisputed: false,
+        custodyStatus: 'awaiting_confirmation',
+        deleteOne,
+      });
+      Claim.exists.mockResolvedValueOnce({ _id: '507f1f77bcf86cd799439082' });
+
+      const response = await request(app)
+        .delete(`/api/items/${lockedItemId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', expectedMsg);
+      expect(deleteOne).not.toHaveBeenCalled();
+    });
+
+    it('should block non-admin deleteItem when a pending/approved claim exists with lostItemId with 409', async () => {
+      const deleteOne = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: lockedItemId,
+        postedBy: userAId,
+        type: 'lost',
+        status: 'pending',
+        is_resolved: false,
+        isDisputed: false,
+        custodyStatus: 'not_handed_over',
+        deleteOne,
+      });
+      Claim.exists
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ _id: '507f1f77bcf86cd799439083' });
+
+      const response = await request(app)
+        .delete(`/api/items/${lockedItemId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', expectedMsg);
+      expect(deleteOne).not.toHaveBeenCalled();
+    });
+
+    it('should allow admin to update a locked item', async () => {
+      const save = jest.fn().mockResolvedValue(true);
+      Item.findById.mockResolvedValueOnce({
+        _id: lockedItemId,
+        postedBy: userAId,
+        type: 'found',
+        status: 'resolved',
+        is_resolved: true,
+        isDisputed: true,
+        custodyStatus: 'returned',
+        save,
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${lockedItemId}`)
+        .set('Cookie', [adminCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ title: 'Admin Updated' });
+
+      expect(response.status).toBe(200);
+      expect(save).toHaveBeenCalled();
+    });
+  });
+
+  describe('Test Suite 15: T11 Confirm / Deny Receipt State Check', () => {
+    const targetItemId = '507f1f77bcf86cd799439091';
+    const facultyId = '507f1f77bcf86cd799439092';
+    const mockFacultyUser = {
+      _id: facultyId,
+      name: 'Dr. Faculty',
+      email: 'faculty2@campus.edu',
+      role: 'faculty',
+      department: 'CSE Department',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let facultyCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      const facultyToken = jwt.sign(
+        { id: facultyId, userId: facultyId, role: 'faculty', tokenVersion: 0 },
+        secret,
+        { expiresIn: '1h' }
+      );
+      facultyCookie = `token=${facultyToken}; csrfToken=${csrfToken}`;
+    });
+
+    const mockFacultyLookup = () => {
+      const p = Promise.resolve(mockFacultyUser);
+      p.select = jest.fn().mockResolvedValue(mockFacultyUser);
+      User.findById.mockReturnValueOnce(p);
+    };
+
+    it('should reject confirm-receipt for a lost item with 409', async () => {
+      mockFacultyLookup();
+      const save = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: targetItemId,
+        type: 'lost',
+        custodyStatus: 'awaiting_confirmation',
+        save,
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${targetItemId}/confirm-receipt`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This item is not awaiting confirmation.');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should reject deny-receipt when custodyStatus is not awaiting_confirmation with 409', async () => {
+      mockFacultyLookup();
+      const save = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: targetItemId,
+        type: 'found',
+        custodyStatus: 'department_received',
+        save,
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${targetItemId}/deny-receipt`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This item is not awaiting confirmation.');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should allow confirm-receipt for found item with awaiting_confirmation', async () => {
+      mockFacultyLookup();
+      const save = jest.fn().mockResolvedValue(true);
+      const itemDoc = {
+        _id: targetItemId,
+        title: 'Found Watch',
+        postedBy: userAId,
+        type: 'found',
+        custodyStatus: 'awaiting_confirmation',
+        save,
+      };
+      Item.findById.mockResolvedValueOnce(itemDoc);
+
+      const response = await request(app)
+        .patch(`/api/items/${targetItemId}/confirm-receipt`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(itemDoc.custodyStatus).toBe('department_received');
+      expect(save).toHaveBeenCalled();
+    });
+  });
 });
 
