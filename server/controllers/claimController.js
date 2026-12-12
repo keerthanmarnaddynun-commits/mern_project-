@@ -528,7 +528,7 @@ const approveClaim = async (req, res) => {
             custodyStatus: 'returned',
           },
         }
-      ], { session });
+      ], { session, ordered: true });
 
       await session.commitTransaction();
 
@@ -621,7 +621,7 @@ const approveClaim = async (req, res) => {
       });
     }
 
-    await Activity.create(activitiesToLog, { session });
+    await Activity.create(activitiesToLog, { session, ordered: true });
 
     await session.commitTransaction();
 

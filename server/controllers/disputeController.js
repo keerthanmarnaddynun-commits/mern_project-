@@ -127,7 +127,7 @@ const submitDispute = async (req, res) => {
           proofUrl: normalizedProofUrl,
         },
       }
-    ], { session });
+    ], { session, ordered: true });
 
     await session.commitTransaction();
 
@@ -370,7 +370,7 @@ const confirmReturn = async (req, res) => {
           itemTitle: item.title,
           disputeId: dispute._id,
         }
-      ], { session });
+      ], { session, ordered: true });
     }
 
     // Log Activity using session
@@ -389,7 +389,7 @@ const confirmReturn = async (req, res) => {
           currentOwnerId: dispute.currentOwnerId?._id || null,
         },
       }
-    ], { session });
+    ], { session, ordered: true });
 
     await session.commitTransaction();
 

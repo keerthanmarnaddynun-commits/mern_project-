@@ -1948,5 +1948,74 @@ describe('Security & Access Control Integration Tests', () => {
       expect(save).toHaveBeenCalled();
     });
   });
+
+  describe('Test Suite 16: T16 Ordered Creates in Transactions', () => {
+    const claimId = '507f1f77bcf86cd799439095';
+    const foundItemId = '507f1f77bcf86cd799439096';
+    const lostItemId = '507f1f77bcf86cd799439097';
+    const facultyId = '507f1f77bcf86cd799439098';
+    const mockFacultyUser = {
+      _id: facultyId,
+      name: 'Dr. Faculty',
+      email: 'faculty3@campus.edu',
+      role: 'faculty',
+      department: 'CSE Department',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let facultyCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      const facultyToken = jwt.sign(
+        { id: facultyId, userId: facultyId, role: 'faculty', tokenVersion: 0 },
+        secret,
+        { expiresIn: '1h' }
+      );
+      facultyCookie = `token=${facultyToken}; csrfToken=${csrfToken}`;
+    });
+
+    it('should pass ordered: true to Activity.create when faculty approves a claim', async () => {
+      const p = Promise.resolve(mockFacultyUser);
+      p.select = jest.fn().mockResolvedValue(mockFacultyUser);
+      User.findById.mockReturnValueOnce(p);
+
+      const claimDoc = {
+        _id: claimId,
+        status: 'pending',
+        claimant: { _id: userAId, name: 'Alice Student', email: 'alice@campus.edu' },
+        itemId: { _id: foundItemId, title: 'Found Laptop', category: 'Electronics', custodyStatus: 'department_received' },
+        lostItemId: { _id: lostItemId, title: 'Lost Laptop' },
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      const chain = {
+        populate: jest.fn().mockReturnThis(),
+        session: jest.fn().mockResolvedValue(claimDoc),
+      };
+      Claim.findById.mockReturnValueOnce(chain);
+      Item.findByIdAndUpdate = jest.fn().mockResolvedValue({});
+      Claim.updateMany = jest.fn().mockResolvedValue({ modifiedCount: 0 });
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/approve`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({
+          verificationMethod: 'Student ID Card',
+          verificationNotes: 'Matched serial number',
+        });
+
+      expect(response.status).toBe(200);
+      expect(Activity.create).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.objectContaining({
+          session: mongoose.mockSessionInstance,
+          ordered: true,
+        })
+      );
+    });
+  });
 });
 
