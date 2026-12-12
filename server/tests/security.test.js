@@ -1853,5 +1853,100 @@ describe('Security & Access Control Integration Tests', () => {
       expect(save).toHaveBeenCalled();
     });
   });
+
+  describe('Test Suite 15: T11 Confirm / Deny Receipt State Check', () => {
+    const targetItemId = '507f1f77bcf86cd799439091';
+    const facultyId = '507f1f77bcf86cd799439092';
+    const mockFacultyUser = {
+      _id: facultyId,
+      name: 'Dr. Faculty',
+      email: 'faculty2@campus.edu',
+      role: 'faculty',
+      department: 'CSE Department',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let facultyCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      const facultyToken = jwt.sign(
+        { id: facultyId, userId: facultyId, role: 'faculty', tokenVersion: 0 },
+        secret,
+        { expiresIn: '1h' }
+      );
+      facultyCookie = `token=${facultyToken}; csrfToken=${csrfToken}`;
+    });
+
+    const mockFacultyLookup = () => {
+      const p = Promise.resolve(mockFacultyUser);
+      p.select = jest.fn().mockResolvedValue(mockFacultyUser);
+      User.findById.mockReturnValueOnce(p);
+    };
+
+    it('should reject confirm-receipt for a lost item with 409', async () => {
+      mockFacultyLookup();
+      const save = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: targetItemId,
+        type: 'lost',
+        custodyStatus: 'awaiting_confirmation',
+        save,
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${targetItemId}/confirm-receipt`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This item is not awaiting confirmation.');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should reject deny-receipt when custodyStatus is not awaiting_confirmation with 409', async () => {
+      mockFacultyLookup();
+      const save = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: targetItemId,
+        type: 'found',
+        custodyStatus: 'department_received',
+        save,
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${targetItemId}/deny-receipt`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This item is not awaiting confirmation.');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should allow confirm-receipt for found item with awaiting_confirmation', async () => {
+      mockFacultyLookup();
+      const save = jest.fn().mockResolvedValue(true);
+      const itemDoc = {
+        _id: targetItemId,
+        title: 'Found Watch',
+        postedBy: userAId,
+        type: 'found',
+        custodyStatus: 'awaiting_confirmation',
+        save,
+      };
+      Item.findById.mockResolvedValueOnce(itemDoc);
+
+      const response = await request(app)
+        .patch(`/api/items/${targetItemId}/confirm-receipt`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(itemDoc.custodyStatus).toBe('department_received');
+      expect(save).toHaveBeenCalled();
+    });
+  });
 });
 

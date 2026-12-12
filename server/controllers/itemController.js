@@ -754,6 +754,10 @@ const confirmItemReceipt = async (req, res) => {
       return res.status(404).json({ message: 'Item not found' });
     }
 
+    if (item.type !== 'found' || item.custodyStatus !== 'awaiting_confirmation') {
+      return res.status(409).json({ message: 'This item is not awaiting confirmation.' });
+    }
+
     item.custodyStatus = 'department_received';
     await item.save();
 
@@ -788,6 +792,10 @@ const denyItemReceipt = async (req, res) => {
     const item = await Item.findById(id);
     if (!item) {
       return res.status(404).json({ message: 'Item not found' });
+    }
+
+    if (item.type !== 'found' || item.custodyStatus !== 'awaiting_confirmation') {
+      return res.status(409).json({ message: 'This item is not awaiting confirmation.' });
     }
 
     item.custodyStatus = 'rejected';
