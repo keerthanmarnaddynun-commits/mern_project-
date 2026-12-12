@@ -315,7 +315,11 @@ export default function ItemDetails() {
       await deleteItem(item._id);
       navigate('/dashboard');
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to delete item');
+      if (axios.isAxiosError(err)) {
+        setError(err.response?.data?.message || 'Failed to delete item');
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to delete item');
+      }
       setActionLoading(false);
     }
   };

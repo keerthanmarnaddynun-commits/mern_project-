@@ -1750,5 +1750,108 @@ describe('Security & Access Control Integration Tests', () => {
       expect(save).toHaveBeenCalled();
     });
   });
+
+  describe('Test Suite 14: T10 Lock Items That Others Depend On', () => {
+    const lockedItemId = '507f1f77bcf86cd799439081';
+    const expectedMsg =
+      'This item can no longer be edited or deleted because a claim or department record depends on it.';
+
+    it('should block non-admin updateItem when custodyStatus is department_received with 409', async () => {
+      const save = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: lockedItemId,
+        postedBy: userAId,
+        type: 'found',
+        status: 'pending',
+        is_resolved: false,
+        isDisputed: false,
+        custodyStatus: 'department_received',
+        save,
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${lockedItemId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ title: 'Updated Title' });
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', expectedMsg);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should block non-admin deleteItem when a claim exists with itemId with 409', async () => {
+      const deleteOne = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: lockedItemId,
+        postedBy: userAId,
+        type: 'found',
+        status: 'pending',
+        is_resolved: false,
+        isDisputed: false,
+        custodyStatus: 'awaiting_confirmation',
+        deleteOne,
+      });
+      Claim.exists.mockResolvedValueOnce({ _id: '507f1f77bcf86cd799439082' });
+
+      const response = await request(app)
+        .delete(`/api/items/${lockedItemId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', expectedMsg);
+      expect(deleteOne).not.toHaveBeenCalled();
+    });
+
+    it('should block non-admin deleteItem when a pending/approved claim exists with lostItemId with 409', async () => {
+      const deleteOne = jest.fn();
+      Item.findById.mockResolvedValueOnce({
+        _id: lockedItemId,
+        postedBy: userAId,
+        type: 'lost',
+        status: 'pending',
+        is_resolved: false,
+        isDisputed: false,
+        custodyStatus: 'not_handed_over',
+        deleteOne,
+      });
+      Claim.exists
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ _id: '507f1f77bcf86cd799439083' });
+
+      const response = await request(app)
+        .delete(`/api/items/${lockedItemId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', expectedMsg);
+      expect(deleteOne).not.toHaveBeenCalled();
+    });
+
+    it('should allow admin to update a locked item', async () => {
+      const save = jest.fn().mockResolvedValue(true);
+      Item.findById.mockResolvedValueOnce({
+        _id: lockedItemId,
+        postedBy: userAId,
+        type: 'found',
+        status: 'resolved',
+        is_resolved: true,
+        isDisputed: true,
+        custodyStatus: 'returned',
+        save,
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${lockedItemId}`)
+        .set('Cookie', [adminCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ title: 'Admin Updated' });
+
+      expect(response.status).toBe(200);
+      expect(save).toHaveBeenCalled();
+    });
+  });
 });
 
