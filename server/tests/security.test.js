@@ -1557,5 +1557,13 @@ describe('Security & Access Control Integration Tests', () => {
       expect(sortMock).toHaveBeenCalledWith({ createdAt: -1 });
     });
   });
+
+  describe('Test Suite 12: T13c Hide Rejected Items from Public List', () => {
+    it('should reject custodyStatus=rejected query parameter with 400', async () => {
+      const response = await request(app).get('/api/items?custodyStatus=rejected');
+      expect(response.status).toBe(400);
+      expect(response.body).toHaveProperty('message', 'Invalid custodyStatus parameter');
+    });
+  });
 });
 

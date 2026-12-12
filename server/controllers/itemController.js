@@ -78,7 +78,11 @@ const getItems = async (req, res) => {
 
     if (custodyStatus !== undefined) {
       const allowedCustodyStatuses = Item.schema.path('custodyStatus')?.enumValues || [];
-      if (typeof custodyStatus !== 'string' || !allowedCustodyStatuses.includes(custodyStatus)) {
+      if (
+        typeof custodyStatus !== 'string' ||
+        custodyStatus === 'rejected' ||
+        !allowedCustodyStatuses.includes(custodyStatus)
+      ) {
         return res.status(400).json({ message: 'Invalid custodyStatus parameter' });
       }
       query.custodyStatus = custodyStatus;
