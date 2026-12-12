@@ -139,6 +139,33 @@ const getMyReports = async (req, res) => {
   }
 };
 
+const getAwaitingReceipt = async (req, res) => {
+  try {
+    const department = typeof req.user?.department === 'string' ? req.user.department : '';
+    if (!department.trim()) {
+      return res.status(200).json([]);
+    }
+
+    const items = await Item.find({
+      type: 'found',
+      custodyStatus: 'awaiting_confirmation',
+      status: { $ne: 'resolved' },
+      is_resolved: { $ne: true },
+      isHidden: { $ne: true },
+      $or: [
+        { custodyDepartment: department },
+        { custodyLocation: department },
+      ],
+    })
+      .select(`${PUBLIC_ITEM_FIELDS} custodyLocation custodyDepartment`)
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json(items);
+  } catch (error) {
+    return res.status(500).json({ message: 'Server error' });
+  }
+};
+
 const getAllItems = getItems;
 
 const getItemById = async (req, res) => {
@@ -1027,6 +1054,7 @@ const handoverItem = async (req, res) => {
 module.exports = {
   getItems,
   getMyReports,
+  getAwaitingReceipt,
   getItemById,
   getSimilarItems,
   createItem,

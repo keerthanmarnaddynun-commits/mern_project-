@@ -1480,5 +1480,82 @@ describe('Security & Access Control Integration Tests', () => {
       });
     });
   });
+
+  describe('Test Suite 11: Faculty Awaiting Receipt Endpoint', () => {
+    const facultyId = '507f1f77bcf86cd799439055';
+    const mockFacultyUser = {
+      _id: facultyId,
+      name: 'Dr. Faculty',
+      email: 'faculty@campus.edu',
+      role: 'faculty',
+      department: 'CSE Department',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let facultyCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      const facultyToken = jwt.sign(
+        { id: facultyId, userId: facultyId, role: 'faculty', tokenVersion: 0 },
+        secret,
+        { expiresIn: '1h' }
+      );
+      facultyCookie = `token=${facultyToken}; csrfToken=${csrfToken}`;
+    });
+
+    it('should reject unauthenticated request to /api/items/awaiting-receipt with 401', async () => {
+      const response = await request(app).get('/api/items/awaiting-receipt');
+      expect(response.status).toBe(401);
+    });
+
+    it('should reject student request to /api/items/awaiting-receipt with 403', async () => {
+      const response = await request(app)
+        .get('/api/items/awaiting-receipt')
+        .set('Cookie', [userACookie]);
+      expect(response.status).toBe(403);
+    });
+
+    it('should query only awaiting_confirmation found items for faculty department', async () => {
+      const p = Promise.resolve(mockFacultyUser);
+      p.select = jest.fn().mockResolvedValue(mockFacultyUser);
+      User.findById.mockReturnValueOnce(p);
+
+      const mockItems = [
+        {
+          _id: '507f1f77bcf86cd799439061',
+          title: 'Found Calculator',
+          type: 'found',
+          custodyStatus: 'awaiting_confirmation',
+          custodyLocation: 'CSE Department',
+          custodyDepartment: 'CSE Department',
+        },
+      ];
+      const sortMock = jest.fn().mockResolvedValue(mockItems);
+      const selectMock = jest.fn().mockReturnValue({ sort: sortMock });
+      Item.find.mockReturnValueOnce({ select: selectMock });
+
+      const response = await request(app)
+        .get('/api/items/awaiting-receipt')
+        .set('Cookie', [facultyCookie]);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual(mockItems);
+      expect(Item.find).toHaveBeenCalledWith({
+        type: 'found',
+        custodyStatus: 'awaiting_confirmation',
+        status: { $ne: 'resolved' },
+        is_resolved: { $ne: true },
+        isHidden: { $ne: true },
+        $or: [
+          { custodyDepartment: 'CSE Department' },
+          { custodyLocation: 'CSE Department' },
+        ],
+      });
+      expect(selectMock).toHaveBeenCalledWith(expect.stringContaining('custodyLocation custodyDepartment'));
+      expect(sortMock).toHaveBeenCalledWith({ createdAt: -1 });
+    });
+  });
 });
 

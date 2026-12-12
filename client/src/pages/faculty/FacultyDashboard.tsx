@@ -22,7 +22,7 @@ import {
 import Navbar from '../../components/Navbar';
 import { useAuth } from '../../context/AuthContext';
 import { 
-  fetchItems, 
+  fetchAwaitingReceipt, 
   confirmItemReceipt, 
   denyItemReceipt,
   getDepartmentClaims, 
@@ -151,7 +151,7 @@ export default function FacultyDashboard() {
     setError('');
     try {
       const [itemsData, claimsData] = await Promise.all([
-        fetchItems('found', { custodyStatus: 'awaiting_confirmation' }),
+        fetchAwaitingReceipt(),
         getDepartmentClaims()
       ]);
       setItems(itemsData);

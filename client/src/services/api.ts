@@ -58,6 +58,11 @@ export async function getMyReports(): Promise<Item[]> {
   return Array.isArray(response.data) ? response.data : [];
 }
 
+export async function fetchAwaitingReceipt(): Promise<Item[]> {
+  const response = await API.get('/items/awaiting-receipt');
+  return Array.isArray(response.data) ? response.data : [];
+}
+
 export async function fetchItemById(id: string): Promise<Item | null> {
   const response = await API.get(`/items/${id}`);
   return response.data || null;
