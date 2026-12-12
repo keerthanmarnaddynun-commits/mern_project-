@@ -1024,7 +1024,7 @@ const handoverItem = async (req, res) => {
             verificationNotes: verificationNotes || null,
           },
         }
-      ], { session });
+      ], { session, ordered: true });
 
       // 6. Notification for challenger using session
       if (finalChallengerId) {
@@ -1037,7 +1037,7 @@ const handoverItem = async (req, res) => {
             itemId: item._id,
             itemTitle: item.title,
           }
-        ], { session });
+        ], { session, ordered: true });
       }
 
       await session.commitTransaction();
@@ -1070,7 +1070,7 @@ const handoverItem = async (req, res) => {
         itemId: item._id,
         userId: req.user?._id || null,
       }
-    ], { session });
+    ], { session, ordered: true });
 
     await session.commitTransaction();
 

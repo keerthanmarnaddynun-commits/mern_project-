@@ -320,6 +320,7 @@ export default function ItemDetails() {
       } else {
         setError(err instanceof Error ? err.message : 'Failed to delete item');
       }
+      setShowDeleteConfirm(false);
       setActionLoading(false);
     }
   };
