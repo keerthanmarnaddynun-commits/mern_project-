@@ -782,6 +782,30 @@ const resubmitClaim = async (req, res) => {
       return res.status(400).json({ message: 'This item has already been returned to someone else.' });
     }
 
+    if (req.user.role !== 'admin') {
+      if (claim.status !== 'rejected') {
+        return res.status(409).json({ message: 'Only a rejected claim can be resubmitted.' });
+      }
+      const targetLostItemId =
+        lostItemId !== undefined && lostItemId !== null && lostItemId !== ''
+          ? lostItemId
+          : claim.lostItemId?._id || claim.lostItemId;
+      if (!targetLostItemId || !mongoose.Types.ObjectId.isValid(targetLostItemId)) {
+        return res.status(400).json({ message: 'Select one of your own open lost reports.' });
+      }
+      const lostItem = await Item.findById(targetLostItemId);
+      if (
+        !lostItem ||
+        !lostItem.postedBy ||
+        lostItem.postedBy.toString() !== claim.claimant.toString() ||
+        lostItem.type !== 'lost' ||
+        lostItem.status === 'resolved' ||
+        lostItem.is_resolved === true
+      ) {
+        return res.status(400).json({ message: 'Select one of your own open lost reports.' });
+      }
+    }
+
     if (lostItemId && mongoose.Types.ObjectId.isValid(lostItemId)) {
       claim.lostItemId = lostItemId;
       await Item.findByIdAndUpdate(lostItemId, { isHidden: false });
@@ -879,6 +903,12 @@ const deleteClaim = async (req, res) => {
     // Strict Ownership Check (BOLA Protection)
     if (claim.claimant.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
       return res.status(403).json({ message: 'Not authorized to modify this record' });
+    }
+
+    if (req.user.role !== 'admin') {
+      if (claim.status !== 'pending' || (claim.retryCount || 0) > 0) {
+        return res.status(409).json({ message: 'This claim can no longer be deleted.' });
+      }
     }
 
     await claim.deleteOne();

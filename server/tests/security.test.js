@@ -1565,5 +1565,190 @@ describe('Security & Access Control Integration Tests', () => {
       expect(response.body).toHaveProperty('message', 'Invalid custodyStatus parameter');
     });
   });
+
+  describe('Test Suite 13: T9 Claim Delete and Resubmit Rules', () => {
+    const claimId = '507f1f77bcf86cd799439071';
+    const ownLostItemId = '507f1f77bcf86cd799439072';
+    const otherLostItemId = '507f1f77bcf86cd799439073';
+    const foundItemId = '507f1f77bcf86cd799439074';
+
+    const mockClaimQuery = (doc) => ({
+      populate: jest.fn().mockResolvedValue(doc),
+    });
+
+    it('should allow owner to delete pending claim with retryCount 0', async () => {
+      const deleteOne = jest.fn().mockResolvedValue({ acknowledged: true, deletedCount: 1 });
+      Claim.findById.mockResolvedValueOnce({
+        _id: claimId,
+        claimant: userAId,
+        status: 'pending',
+        retryCount: 0,
+        deleteOne,
+      });
+
+      const response = await request(app)
+        .delete(`/api/claims/${claimId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(deleteOne).toHaveBeenCalled();
+    });
+
+    it('should reject deleting a rejected claim for non-admin with 409', async () => {
+      const deleteOne = jest.fn();
+      Claim.findById.mockResolvedValueOnce({
+        _id: claimId,
+        claimant: userAId,
+        status: 'rejected',
+        retryCount: 0,
+        deleteOne,
+      });
+
+      const response = await request(app)
+        .delete(`/api/claims/${claimId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This claim can no longer be deleted.');
+      expect(deleteOne).not.toHaveBeenCalled();
+    });
+
+    it('should reject deleting a pending claim with retryCount > 0 for non-admin with 409', async () => {
+      const deleteOne = jest.fn();
+      Claim.findById.mockResolvedValueOnce({
+        _id: claimId,
+        claimant: userAId,
+        status: 'pending',
+        retryCount: 1,
+        deleteOne,
+      });
+
+      const response = await request(app)
+        .delete(`/api/claims/${claimId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This claim can no longer be deleted.');
+      expect(deleteOne).not.toHaveBeenCalled();
+    });
+
+    it('should allow admin to delete a rejected claim', async () => {
+      const deleteOne = jest.fn().mockResolvedValue({ acknowledged: true, deletedCount: 1 });
+      Claim.findById.mockResolvedValueOnce({
+        _id: claimId,
+        claimant: userAId,
+        status: 'rejected',
+        retryCount: 1,
+        deleteOne,
+      });
+
+      const response = await request(app)
+        .delete(`/api/claims/${claimId}`)
+        .set('Cookie', [adminCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(deleteOne).toHaveBeenCalled();
+    });
+
+    it('should reject resubmitting a non-rejected claim for non-admin with 409', async () => {
+      const save = jest.fn();
+      Claim.findById.mockReturnValueOnce(
+        mockClaimQuery({
+          _id: claimId,
+          claimant: userAId,
+          itemId: { _id: foundItemId, custodyStatus: 'department_received' },
+          lostItemId: ownLostItemId,
+          status: 'pending',
+          retryCount: 0,
+          isPermanentlyRejected: false,
+          save,
+        })
+      );
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/resubmit`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ lostItemId: ownLostItemId });
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'Only a rejected claim can be resubmitted.');
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should reject resubmitting with another user lost report with 400', async () => {
+      const save = jest.fn();
+      Item.findByIdAndUpdate = jest.fn();
+      Claim.findById.mockReturnValueOnce(
+        mockClaimQuery({
+          _id: claimId,
+          claimant: userAId,
+          itemId: { _id: foundItemId, custodyStatus: 'department_received' },
+          lostItemId: ownLostItemId,
+          status: 'rejected',
+          retryCount: 0,
+          isPermanentlyRejected: false,
+          save,
+        })
+      );
+      Item.findById.mockResolvedValueOnce({
+        _id: otherLostItemId,
+        postedBy: userBId,
+        type: 'lost',
+        status: 'pending',
+        is_resolved: false,
+      });
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/resubmit`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ lostItemId: otherLostItemId });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toHaveProperty('message', 'Select one of your own open lost reports.');
+      expect(Item.findByIdAndUpdate).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('should allow resubmitting a rejected claim with own open hidden lost report', async () => {
+      const save = jest.fn().mockResolvedValue(true);
+      Item.findByIdAndUpdate = jest.fn().mockResolvedValue(true);
+      Claim.findById.mockReturnValueOnce(
+        mockClaimQuery({
+          _id: claimId,
+          claimant: userAId,
+          itemId: { _id: foundItemId, custodyStatus: 'department_received' },
+          lostItemId: ownLostItemId,
+          status: 'rejected',
+          retryCount: 0,
+          isPermanentlyRejected: false,
+          save,
+        })
+      );
+      Item.findById.mockResolvedValueOnce({
+        _id: ownLostItemId,
+        postedBy: userAId,
+        type: 'lost',
+        status: 'pending',
+        is_resolved: false,
+        isHidden: true,
+      });
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/resubmit`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ reasonText: 'Added extra details' });
+
+      expect(response.status).toBe(200);
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledWith(ownLostItemId, { isHidden: false });
+      expect(save).toHaveBeenCalled();
+    });
+  });
 });
 
