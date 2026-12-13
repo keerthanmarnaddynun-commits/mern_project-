@@ -26,8 +26,8 @@ router.get('/:id/similar', optionalProtect, validateObjectId, getSimilarItems);
 router.patch('/:id/confirm-receipt', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, confirmItemReceipt);
 router.patch('/:id/deny-receipt', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, denyItemReceipt);
 router.post('/:id/dispute', protect, requireVerifiedEmail, validateObjectId, disputeItemHandover);
-router.patch('/:id/handover', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, handoverItem);
-router.post('/:id/handover', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, handoverItem);
+router.patch('/:id/handover', protect, requireVerifiedEmail, authorize('faculty'), validateObjectId, handoverItem);
+router.post('/:id/handover', protect, requireVerifiedEmail, authorize('faculty'), validateObjectId, handoverItem);
 router.route('/:id')
   .get(optionalProtect, validateObjectId, getItemById)
   .patch(protect, requireVerifiedEmail, validateObjectId, updateItem)
