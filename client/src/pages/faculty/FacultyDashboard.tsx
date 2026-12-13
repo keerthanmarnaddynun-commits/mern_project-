@@ -64,7 +64,7 @@ export default function FacultyDashboard() {
   const [items, setItems] = useState<Item[]>([]);
   const [claims, setClaims] = useState<DepartmentClaim[]>([]);
   const [pickupClaims, setPickupClaims] = useState<DepartmentClaim[]>([]);
-  const [activeTab, setActiveTab] = useState<'receipts' | 'claims' | 'pickup'>('claims');
+  const [activeTab, setActiveTab] = useState<'receipts' | 'claims' | 'pickup'>('receipts');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -427,27 +427,6 @@ export default function FacultyDashboard() {
         {/* Navigation Tabs */}
         <div className="flex border-b border-gray-200 gap-2">
           <button
-            onClick={() => setActiveTab('claims')}
-            className={`pb-3.5 px-4 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
-              activeTab === 'claims'
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Handshake className="w-4 h-4" />
-            Pending Claims
-            <span
-              className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                activeTab === 'claims'
-                  ? 'bg-blue-100 text-blue-800'
-                  : 'bg-gray-100 text-gray-600'
-              }`}
-            >
-              {claims.length}
-            </span>
-          </button>
-
-          <button
             onClick={() => setActiveTab('receipts')}
             className={`pb-3.5 px-4 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
               activeTab === 'receipts'
@@ -465,6 +444,27 @@ export default function FacultyDashboard() {
               }`}
             >
               {awaitingItems.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('claims')}
+            className={`pb-3.5 px-4 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
+              activeTab === 'claims'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <Handshake className="w-4 h-4" />
+            Pending Claims
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                activeTab === 'claims'
+                  ? 'bg-blue-100 text-blue-800'
+                  : 'bg-gray-100 text-gray-600'
+              }`}
+            >
+              {claims.length}
             </span>
           </button>
 

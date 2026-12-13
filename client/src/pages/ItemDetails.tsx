@@ -341,6 +341,7 @@ export default function ItemDetails() {
       await createClaim(item._id);
       setClaimError('');
       setClaimSubmitted(true);
+      setClaimStatus(prev => prev ? { ...prev, hasClaimed: true, canClaim: false, canResubmit: false, claimStatus: 'pending' } : null);
     } catch (err: unknown) {
       if (axios.isAxiosError(err)) {
         const status = err.response?.status;
