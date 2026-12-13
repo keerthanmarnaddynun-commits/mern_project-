@@ -224,32 +224,52 @@ const getAllDisputes = async (req, res) => {
 };
 
 const resolveDispute = async (req, res) => {
+  const { id } = req.params;
+  const { action, adminNotes } = req.body || {};
+
+  if (!action || !['approve', 'reject'].includes(action)) {
+    return res.status(400).json({
+      message: "Action is required and must be either 'approve' or 'reject'.",
+    });
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(400).json({ message: 'Invalid dispute ID' });
+  }
+
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
   try {
-    const { id } = req.params;
-    const { action, adminNotes } = req.body || {};
-
-    if (!action || !['approve', 'reject'].includes(action)) {
-      return res.status(400).json({
-        message: "Action is required and must be either 'approve' or 'reject'.",
-      });
-    }
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid dispute ID' });
-    }
-
     const dispute = await Dispute.findById(id)
       .populate('itemId', 'title image_url category location custodyStatus isDisputed status')
       .populate('challengerId', 'name email')
-      .populate('currentOwnerId', 'name email');
+      .populate('currentOwnerId', 'name email')
+      .session(session);
 
     if (!dispute) {
+      await session.abortTransaction();
       return res.status(404).json({ message: 'Dispute not found' });
     }
 
-    const item = await Item.findById(dispute.itemId?._id || dispute.itemId);
+    if (dispute.status !== 'pending') {
+      await session.abortTransaction();
+      return res.status(409).json({
+        message: 'Only pending disputes can be resolved.',
+      });
+    }
+
+    const item = await Item.findById(dispute.itemId?._id || dispute.itemId).session(session);
     if (!item) {
+      await session.abortTransaction();
       return res.status(404).json({ message: 'Associated item not found' });
+    }
+
+    if (action === 'approve' && item.custodyStatus !== 'returned') {
+      await session.abortTransaction();
+      return res.status(409).json({
+        message: 'Only returned items can have a dispute approved.',
+      });
     }
 
     if (action === 'reject') {
@@ -265,15 +285,15 @@ const resolveDispute = async (req, res) => {
       dispute.adminNotes = adminNotes ? adminNotes.trim() : null;
     }
 
-    await dispute.save();
-    await item.save();
+    await dispute.save({ session });
+    await item.save({ session });
 
     const actorName = req.user?.name || req.admin?.email || 'Administrator';
     const actorEmail = req.user?.email || req.admin?.email || 'admin@system.local';
 
     // Log Activity
-    try {
-      await Activity.create({
+    await Activity.create([
+      {
         type: action === 'approve' ? 'dispute_resolved' : 'dispute_closed',
         message:
           action === 'approve'
@@ -291,44 +311,45 @@ const resolveDispute = async (req, res) => {
           challengerId: dispute.challengerId?._id || null,
           currentOwnerId: dispute.currentOwnerId?._id || null,
         },
-      });
-    } catch (actErr) {
-      console.error('Activity logging error (resolveDispute):', actErr);
-    }
+      }
+    ], { session, ordered: true });
 
     // Explicit Notification documents when approved (Initiate Recall)
     if (action === 'approve') {
-      try {
-        const currentOwnerUserId = dispute.currentOwnerId?._id || dispute.currentOwnerId;
-        const challengerUserId = dispute.challengerId?._id || dispute.challengerId;
+      const currentOwnerUserId = dispute.currentOwnerId?._id || dispute.currentOwnerId;
+      const challengerUserId = dispute.challengerId?._id || dispute.challengerId;
+      const notificationsToCreate = [];
 
-        if (currentOwnerUserId) {
-          await Notification.create({
-            userId: currentOwnerUserId,
-            message: `Urgent: The handover for ${item.title} has been successfully disputed. Please return this item to the department immediately.`,
-            type: 'handover_denied',
-            priority: 'urgent',
-            itemId: item._id,
-            itemTitle: item.title,
-            disputeId: dispute._id,
-          });
-        }
+      if (currentOwnerUserId) {
+        notificationsToCreate.push({
+          userId: currentOwnerUserId,
+          message: `Urgent: The handover for ${item.title} has been successfully disputed. Please return this item to the department immediately.`,
+          type: 'handover_denied',
+          priority: 'urgent',
+          itemId: item._id,
+          itemTitle: item.title,
+          disputeId: dispute._id,
+        });
+      }
 
-        if (challengerUserId) {
-          await Notification.create({
-            userId: challengerUserId,
-            message: `Your Handover Dispute for ${item.title} has been approved. We have initiated a recall for the item. You will be notified when it is ready for pickup.`,
-            type: 'dispute_resolved',
-            priority: 'normal',
-            itemId: item._id,
-            itemTitle: item.title,
-            disputeId: dispute._id,
-          });
-        }
-      } catch (notifErr) {
-        console.error('Notification creation error (resolveDispute):', notifErr);
+      if (challengerUserId) {
+        notificationsToCreate.push({
+          userId: challengerUserId,
+          message: `Your Handover Dispute for ${item.title} has been approved. We have initiated a recall for the item. You will be notified when it is ready for pickup.`,
+          type: 'dispute_resolved',
+          priority: 'normal',
+          itemId: item._id,
+          itemTitle: item.title,
+          disputeId: dispute._id,
+        });
+      }
+
+      if (notificationsToCreate.length > 0) {
+        await Notification.create(notificationsToCreate, { session, ordered: true });
       }
     }
+
+    await session.commitTransaction();
 
     auditLogger.log({
       req,
@@ -351,10 +372,13 @@ const resolveDispute = async (req, res) => {
       item,
     });
   } catch (error) {
+    await session.abortTransaction();
     console.error('resolveDispute error:', error);
     return res.status(500).json({
       message: 'Server error resolving dispute',
     });
+  } finally {
+    session.endSession();
   }
 };
 

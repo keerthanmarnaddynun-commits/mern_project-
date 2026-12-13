@@ -218,11 +218,6 @@ export const getRecentlyReturned = async () => {
   return data;
 };
 
-export const disputeItemHandover = async (itemId: string, payload: { reason: string; proofUrl: string }) => {
-  const { data } = await API.post('/items/' + itemId + '/dispute', payload);
-  return data;
-};
-
 export const submitDispute = async (
   itemId: string,
   payload: { reason: string; proofUrl?: string }

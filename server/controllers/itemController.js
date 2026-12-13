@@ -8,7 +8,6 @@ const auditLogger = require('../utils/auditLogger');
 const { matchOppositePendingSameCategory, confidenceRank } = require('../utils/itemSimilarity');
 const { extractKeyword } = require('../utils/titleKeyword');
 const {
-  DISPUTE_WINDOW_CLOSED_MSG,
   isWithinDisputeWindow,
   computeCanDispute,
 } = require('./disputeController');
@@ -854,118 +853,6 @@ const denyItemReceipt = async (req, res) => {
   }
 };
 
-const disputeItemHandover = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { reason, proofUrl } = req.body;
-
-    if (reason && (typeof reason !== 'string' || reason.trim().length > 1000)) {
-      return res.status(400).json({ message: 'Dispute reason cannot exceed 1000 characters' });
-    }
-
-    const trimmedProofUrl = proofUrl ? String(proofUrl).trim() : '';
-    let normalizedProofUrl = null;
-    if (trimmedProofUrl) {
-      try {
-        const parsed = new URL(trimmedProofUrl);
-        if (parsed.protocol !== 'https:') {
-          return res.status(400).json({ message: 'Proof URL must be a valid HTTPS URL' });
-        }
-        normalizedProofUrl = trimmedProofUrl;
-      } catch {
-        return res.status(400).json({ message: 'Proof URL must be a valid HTTPS URL' });
-      }
-    }
-
-    const item = await Item.findById(id);
-    if (!item) {
-      return res.status(404).json({ message: 'Item not found' });
-    }
-
-    if (item.status !== 'resolved' || item.custodyStatus !== 'returned') {
-      return res.status(400).json({
-        message: 'Only resolved and returned items can be disputed.',
-      });
-    }
-
-    if (!isWithinDisputeWindow(item)) {
-      return res.status(400).json({
-        message: DISPUTE_WINDOW_CLOSED_MSG,
-      });
-    }
-
-    if (item.postedBy && item.postedBy.toString() === req.user._id.toString()) {
-      return res.status(403).json({
-        message: 'You cannot dispute an item you reported.',
-      });
-    }
-
-    const approvedClaim = await Claim.findOne({
-      itemId: item._id,
-      status: 'approved',
-    });
-
-    if (approvedClaim?.claimant && approvedClaim.claimant.toString() === req.user._id.toString()) {
-      return res.status(400).json({
-        message: 'You cannot dispute an item that was returned to you.',
-      });
-    }
-
-    const currentOwnerId = approvedClaim?.claimant || item.postedBy;
-
-    // Check or create Dispute document to ensure MongoDB disputes collection is populated
-    let dispute = await Dispute.findOne({
-      itemId: item._id,
-      challengerId: req.user._id,
-      status: 'pending',
-    });
-
-    if (!dispute) {
-      dispute = new Dispute({
-        itemId: item._id,
-        challengerId: req.user._id,
-        currentOwnerId,
-        reason: (reason || 'Handover contested by user').trim(),
-        proofUrl: normalizedProofUrl,
-        status: 'pending',
-        adminNotes: null,
-      });
-      await dispute.save();
-    }
-
-    item.isDisputed = true;
-    item.disputeReason = reason || null;
-    item.disputeProofUrl = normalizedProofUrl;
-
-    await item.save();
-
-    try {
-      await Activity.create({
-        type: 'dispute_raised',
-        message: `Dispute raised on returned item "${item.title}": ${reason || 'Handover contested by user'}`,
-        actorName: req.user.name,
-        actorEmail: req.user.email,
-        itemTitle: item.title,
-        itemId: item._id,
-        userId: req.user._id,
-        metadata: {
-          disputeId: dispute._id,
-          category: item.category,
-          keyword: extractKeyword(item.title),
-          reason: reason || null,
-          proofUrl: normalizedProofUrl,
-        },
-      });
-    } catch (logErr) {
-      console.error('Activity log error (disputeItemHandover):', logErr);
-    }
-
-    res.status(200).json(item);
-  } catch (error) {
-    res.status(500).json({ message: 'Server error' });
-  }
-};
-
 const handoverItem = async (req, res) => {
   if (!req.user || req.user.role !== 'faculty') {
     return res.status(403).json({ message: 'Access denied. Faculty role required.' });
@@ -1165,7 +1052,6 @@ module.exports = {
   deleteItem,
   confirmItemReceipt,
   denyItemReceipt,
-  disputeItemHandover,
   handoverItem,
   getAllItems,
 };

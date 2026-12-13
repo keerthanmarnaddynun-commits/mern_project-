@@ -15,7 +15,6 @@ const {
   deleteItem,
   confirmItemReceipt,
   denyItemReceipt,
-  disputeItemHandover,
   handoverItem,
 } = require('../controllers/itemController');
 
@@ -25,7 +24,6 @@ router.get('/awaiting-receipt', protect, authorize('faculty'), getAwaitingReceip
 router.get('/:id/similar', optionalProtect, validateObjectId, getSimilarItems);
 router.patch('/:id/confirm-receipt', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, confirmItemReceipt);
 router.patch('/:id/deny-receipt', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, denyItemReceipt);
-router.post('/:id/dispute', protect, requireVerifiedEmail, validateObjectId, disputeItemHandover);
 router.patch('/:id/handover', protect, requireVerifiedEmail, authorize('faculty'), validateObjectId, handoverItem);
 router.post('/:id/handover', protect, requireVerifiedEmail, authorize('faculty'), validateObjectId, handoverItem);
 router.route('/:id')

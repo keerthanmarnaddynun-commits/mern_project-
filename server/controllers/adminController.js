@@ -257,10 +257,21 @@ const closeDispute = async (req, res) => {
       return res.status(404).json({ message: 'Item not found' });
     }
 
+    if (item.custodyStatus === 'recall_pending' || item.custodyStatus === 'ready_for_pickup') {
+      return res.status(409).json({
+        message: 'Cannot close dispute while item is awaiting recall or pickup.',
+      });
+    }
+
     item.isDisputed = false;
-    // Set handoverDate to epoch zero to immediately age out of public 48-hour feed
+    // Set handoverDate to epoch zero to immediately age out of public feed
     item.handoverDate = new Date(0);
     await item.save();
+
+    await Dispute.updateMany(
+      { itemId: item._id, status: 'pending' },
+      { $set: { status: 'rejected' } }
+    );
 
     // Create an Activity log entry stating the admin resolved/closed the dispute
     try {
