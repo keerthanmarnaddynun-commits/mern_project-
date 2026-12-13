@@ -211,203 +211,6 @@ const getClaims = async (req, res) => {
   }
 };
 
-// PATCH /api/admin/claims/:claimId/approve
-const approveClaim = async (req, res) => {
-  const { claimId } = req.params;
-  if (!claimId || !mongoose.Types.ObjectId.isValid(claimId)) {
-    return res.status(400).json({ message: 'Valid claim ID is required' });
-  }
-
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
-    const claim = await Claim.findById(claimId)
-      .populate('claimant', 'name email')
-      .populate('itemId')
-      .populate('lostItemId')
-      .session(session);
-
-    if (!claim) {
-      await session.abortTransaction();
-      return res.status(404).json({ message: 'Claim not found' });
-    }
-
-    const isReadyForPickup = claim.itemId?.custodyStatus === 'ready_for_pickup';
-
-    if (!isReadyForPickup && claim.status !== 'pending') {
-      await session.abortTransaction();
-      return res.status(400).json({ message: 'Claim is already ' + claim.status });
-    }
-
-    if (isReadyForPickup) {
-      // 1. Query Dispute collection for the resolved dispute linked to this itemId
-      const dispute = await Dispute.findOne({
-        itemId: claim.itemId._id,
-        status: { $in: ['resolved', 'ready_for_pickup'] },
-      }).sort({ updatedAt: -1 }).session(session);
-
-      const originalOwnerId = dispute?.currentOwnerId;
-
-      // 2. Revoke original incorrect claim
-      let incorrectClaim = null;
-      if (originalOwnerId) {
-        incorrectClaim = await Claim.findOne({
-          itemId: claim.itemId._id,
-          claimant: originalOwnerId,
-        }).session(session);
-      }
-      if (!incorrectClaim) {
-        incorrectClaim = await Claim.findOne({
-          itemId: claim.itemId._id,
-          _id: { $ne: claim._id },
-          status: 'approved',
-        }).session(session);
-      }
-
-      if (incorrectClaim) {
-        incorrectClaim.status = 'revoked';
-        incorrectClaim.reason = 'Claim revoked following dispute resolution and handover to rightful owner.';
-        await incorrectClaim.save({ session });
-      }
-
-      // 3. Approve challenger's claim
-      claim.status = 'approved';
-      await claim.save({ session });
-
-      // 4. Update items
-      claim.itemId.status = 'resolved';
-      claim.itemId.is_resolved = true;
-      claim.itemId.custodyStatus = 'returned';
-      claim.itemId.handoverDate = new Date();
-      await claim.itemId.save({ session });
-
-      if (claim.lostItemId) {
-        claim.lostItemId.status = 'resolved';
-        claim.lostItemId.is_resolved = true;
-        await claim.lostItemId.save({ session });
-      }
-
-      // Log Activity (type: 'handover_completed')
-      await Activity.create([
-        {
-          type: 'handover_completed',
-          message: `Admin completed final handover for item "${claim.itemId.title}" to rightful owner ${claim.claimant?.name || 'claimant'}.`,
-          actorName: 'Admin',
-          actorEmail: req.admin?.email,
-          itemTitle: claim.itemId.title,
-          relatedItemTitle: claim.lostItemId ? claim.lostItemId.title : null,
-          claimId: claim._id,
-          itemId: claim.itemId._id,
-          userId: claim.claimant?._id || claim.claimant,
-          metadata: {
-            disputeId: dispute?._id || null,
-            challengerId: claim.claimant?._id || claim.claimant,
-            revokedClaimOwnerId: originalOwnerId || null,
-            custodyStatus: 'returned',
-          },
-        }
-      ], { session, ordered: true });
-
-      await session.commitTransaction();
-
-      return res.json({
-        message: 'Recovered item handed over to rightful owner successfully',
-        approvedClaim: claim,
-        revokedClaim: incorrectClaim,
-      });
-    }
-
-    // Approve claim
-    claim.status = 'approved';
-    await claim.save({ session });
-
-    // Mark Found Item as awaiting_pickup (item is not returned until physical handover)
-    await Item.findByIdAndUpdate(claim.itemId._id, {
-      custodyStatus: 'awaiting_pickup',
-    }, { session });
-
-    // Auto-reject other claims for the same found item
-    const otherClaims = await Claim.updateMany(
-      { itemId: claim.itemId._id, _id: { $ne: claim._id }, status: 'pending' },
-      { $set: { status: 'rejected' } },
-      { session }
-    );
-
-    // Logging Activity (item_resolved is deferred until mark-handed-over)
-    const activitiesToLog = [
-      {
-        type: 'claim_approved',
-        message: `Admin approved claim for found item "${claim.itemId.title}" using lost item "${claim.lostItemId?.title || ''}"`,
-        actorName: 'Admin',
-        actorEmail: req.admin?.email,
-        itemTitle: claim.itemId.title,
-        relatedItemTitle: claim.lostItemId?.title || null,
-        claimId: claim._id,
-        itemId: claim.itemId._id,
-      },
-    ];
-
-    if (otherClaims.modifiedCount > 0) {
-      activitiesToLog.push({
-        type: 'claim_auto_rejected',
-        message: `${otherClaims.modifiedCount} other claim(s) for "${claim.itemId.title}" were automatically rejected.`,
-        actorName: 'System',
-        itemId: claim.itemId._id,
-      });
-    }
-
-    await Activity.create(activitiesToLog, { session, ordered: true });
-
-    await session.commitTransaction();
-
-    return res.json({
-      message: 'Claim approved. The item is ready for collection.',
-      approvedClaim: claim,
-      autoRejectedCount: otherClaims.modifiedCount || 0,
-    });
-  } catch (error) {
-    await session.abortTransaction();
-    console.error('admin approveClaim error:', error);
-    return res.status(500).json({ message: 'Server error approving claim' });
-  } finally {
-    session.endSession();
-  }
-};
-
-// PATCH /api/admin/claims/:claimId/reject
-const rejectClaim = async (req, res) => {
-  try {
-    const claim = await Claim.findById(req.params.claimId)
-      .populate('itemId')
-      .populate('lostItemId');
-
-    if (!claim) return res.status(404).json({ message: 'Claim not found' });
-    if (claim.status !== 'pending') return res.status(400).json({ message: 'Claim is already ' + claim.status });
-
-    claim.status = 'rejected';
-    await claim.save();
-
-    // Log Activity
-    try {
-      await Activity.create({
-        type: 'claim_rejected',
-        message: `Admin rejected claim for found item "${claim.itemId.title}" using lost item "${claim.lostItemId.title}"`,
-        actorName: 'Admin',
-        actorEmail: req.admin.email,
-        claimId: claim._id,
-      });
-    } catch (logErr) {
-      console.error('Activity log error (reject claim):', logErr);
-    }
-
-    res.json({ message: 'Claim rejected successfully', claim });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Server error rejecting claim' });
-  }
-};
-
 // GET /api/admin/items
 const getAllItems = async (req, res) => {
   try {
@@ -593,8 +396,6 @@ const getAuditLogs = async (req, res) => {
   }
 };
 
-const { performMarkClaimHandedOver } = require('./claimController');
-
 const getAdminAwaitingPickupClaims = async (req, res) => {
   try {
     const claims = await Claim.find({ status: 'approved' })
@@ -624,25 +425,11 @@ const getAdminAwaitingPickupClaims = async (req, res) => {
   }
 };
 
-const markAdminClaimHandedOver = async (req, res) => {
-  return performMarkClaimHandedOver(res, {
-    claimId: req.params.claimId,
-    actorName: 'Admin',
-    actorEmail: req.admin?.email || null,
-    actorUserId: null,
-    actorRole: 'admin',
-    requireDepartment: false,
-  });
-};
-
 module.exports = {
   loginAdmin,
   getOverview,
   getClaims,
-  approveClaim,
-  rejectClaim,
   getAdminAwaitingPickupClaims,
-  markAdminClaimHandedOver,
   getAllItems,
   getActivity,
   closeDispute,

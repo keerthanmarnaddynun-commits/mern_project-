@@ -56,17 +56,6 @@ export const adminApi = {
     return data;
   },
 
-  async approveClaim(claimId: string) {
-    const response = await fetch(`${API_URL}/claims/${claimId}/approve`, {
-      method: 'PATCH',
-      headers: this.getHeaders(),
-      credentials: 'include',
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.message || 'Failed to approve claim');
-    return data;
-  },
-
   async getAwaitingPickupClaims() {
     const response = await fetch(`${API_URL}/claims/awaiting-pickup`, {
       headers: this.getHeaders(),
@@ -75,28 +64,6 @@ export const adminApi = {
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Failed to fetch awaiting pickup claims');
     return Array.isArray(data) ? data : [];
-  },
-
-  async markClaimHandedOver(claimId: string) {
-    const response = await fetch(`${API_URL}/claims/${claimId}/mark-handed-over`, {
-      method: 'PATCH',
-      headers: this.getHeaders(),
-      credentials: 'include',
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.message || 'Failed to mark item as handed over');
-    return data;
-  },
-
-  async rejectClaim(claimId: string) {
-    const response = await fetch(`${API_URL}/claims/${claimId}/reject`, {
-      method: 'PATCH',
-      headers: this.getHeaders(),
-      credentials: 'include',
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.message || 'Failed to reject claim');
-    return data;
   },
 
   async getItems() {

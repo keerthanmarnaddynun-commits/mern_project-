@@ -442,8 +442,8 @@ const getDepartmentClaims = async (req, res) => {
 };
 
 const approveClaim = async (req, res) => {
-  if (!req.user || (req.user.role !== 'faculty' && req.user.role !== 'admin')) {
-    return res.status(403).json({ message: 'Access denied. Faculty or Admin role required.' });
+  if (!req.user || req.user.role !== 'faculty') {
+    return res.status(403).json({ message: 'Access denied. Faculty role required.' });
   }
 
   const { id } = req.params;
@@ -476,6 +476,12 @@ const approveClaim = async (req, res) => {
     if (!claim) {
       await session.abortTransaction();
       return res.status(404).json({ message: 'Claim not found' });
+    }
+
+    const facultyDept = typeof req.user.department === 'string' ? req.user.department : '';
+    if (!facultyDept.trim() || claim.department !== facultyDept) {
+      await session.abortTransaction();
+      return res.status(403).json({ message: 'Not authorized to decide claims for this department.' });
     }
 
     if (!claim.itemId) {
@@ -677,6 +683,11 @@ const rejectClaim = async (req, res) => {
 
     if (!claim) {
       return res.status(404).json({ message: 'Claim not found' });
+    }
+
+    const facultyDept = typeof req.user.department === 'string' ? req.user.department : '';
+    if (!facultyDept.trim() || claim.department !== facultyDept) {
+      return res.status(403).json({ message: 'Not authorized to decide claims for this department.' });
     }
 
     if (claim.status !== 'pending') {
