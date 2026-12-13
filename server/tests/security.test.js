@@ -2573,12 +2573,30 @@ describe('Security & Access Control Integration Tests', () => {
       const itemDoc = {
         _id: itemId,
         title: 'Found Umbrella',
-        custodyStatus: 'department_received',
+        custodyStatus: 'ready_for_pickup',
+        custodyDepartment: 'CSE Department',
         save: jest.fn().mockResolvedValue(true),
       };
       Item.findById.mockReturnValueOnce({
         session: jest.fn().mockResolvedValue(itemDoc),
       });
+      Dispute.findOne.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          session: jest.fn().mockResolvedValue({
+            _id: '507f1f77bcf86cd799439139',
+            itemId,
+            challengerId: '507f1f77bcf86cd799439138',
+            currentOwnerId: '507f1f77bcf86cd799439137',
+            status: 'ready_for_pickup',
+          }),
+        }),
+      });
+      Claim.findOne
+        .mockReturnValueOnce({ session: jest.fn().mockResolvedValue(null) })
+        .mockReturnValueOnce({ session: jest.fn().mockResolvedValue(null) })
+        .mockReturnValueOnce({ session: jest.fn().mockResolvedValue(null) });
+      Activity.create.mockResolvedValueOnce([{}]);
+      Notification.create.mockResolvedValueOnce([{}]);
 
       const response = await request(app)
         .patch(`/api/items/${itemId}/handover`)
@@ -2731,67 +2749,14 @@ describe('Security & Access Control Integration Tests', () => {
       expect(res.status).toBe(400);
     });
 
-    it('POST /api/items/:id/dispute refuses after 7 days', async () => {
-      mockAuthUser(mockOther);
-      Item.findById.mockResolvedValueOnce({
-        _id: itemId,
-        title: 'Returned Watch',
-        custodyStatus: 'returned',
-        status: 'resolved',
-        postedBy: finderId,
-        handoverDate: daysAgo(9),
-      });
-
+    it('POST /api/items/:id/dispute is removed and returns 404', async () => {
       const res = await request(app)
         .post(`/api/items/${itemId}/dispute`)
         .set('Cookie', [otherCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ reason: 'Too late' });
+        .send({ reason: 'Removed route' });
 
-      expect(res.status).toBe(400);
-      expect(res.body.message).toBe('The 7-day dispute window has closed.');
-    });
-
-    it('POST /api/items/:id/dispute refuses finder and approved claimant', async () => {
-      mockAuthUser(mockFinder);
-      Item.findById.mockResolvedValueOnce({
-        _id: itemId,
-        title: 'Returned Watch',
-        custodyStatus: 'returned',
-        status: 'resolved',
-        postedBy: finderId,
-        handoverDate: daysAgo(1),
-      });
-
-      const finderRes = await request(app)
-        .post(`/api/items/${itemId}/dispute`)
-        .set('Cookie', [finderCookie])
-        .set('X-CSRF-Token', csrfToken)
-        .send({ reason: 'Finder attempt' });
-      expect(finderRes.status).toBe(403);
-
-      mockAuthUser(mockClaimant);
-      Item.findById.mockResolvedValueOnce({
-        _id: itemId,
-        title: 'Returned Watch',
-        custodyStatus: 'returned',
-        status: 'resolved',
-        postedBy: finderId,
-        handoverDate: daysAgo(1),
-      });
-      Claim.findOne.mockResolvedValueOnce({
-        _id: 'c2',
-        itemId,
-        status: 'approved',
-        claimant: claimantId,
-      });
-
-      const claimantRes = await request(app)
-        .post(`/api/items/${itemId}/dispute`)
-        .set('Cookie', [claimantCookie])
-        .set('X-CSRF-Token', csrfToken)
-        .send({ reason: 'Claimant attempt' });
-      expect(claimantRes.status).toBe(400);
+      expect(res.status).toBe(404);
     });
 
     it('GET /api/items/:id returns canDispute according to eligibility and hides handoverDate', async () => {
@@ -2889,6 +2854,519 @@ describe('Security & Access Control Integration Tests', () => {
       expect(res.body[0]._id).toBe('c-recent');
       expect(res.body[0].canDispute).toBe(true);
       expect(res.body[0].itemId.handoverDate).toBeUndefined();
+    });
+  });
+
+  describe('Test Suite 22: T12b Dispute State Checks and Single Endpoint', () => {
+    const disputeId = '507f1f77bcf86cd799439151';
+    const itemId = '507f1f77bcf86cd799439152';
+    const challengerId = '507f1f77bcf86cd799439153';
+    const ownerId = '507f1f77bcf86cd799439154';
+
+    let adminPanelCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      const adminPanelToken = jwt.sign(
+        { email: 'admin@campus.edu', role: 'admin', isAdmin: true },
+        secret,
+        { expiresIn: '1h' }
+      );
+      adminPanelCookie = `token=${adminPanelToken}; csrfToken=${csrfToken}`;
+    });
+
+    const mockDisputeFindById = (doc) => {
+      Dispute.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              session: jest.fn().mockResolvedValue(doc),
+            }),
+          }),
+        }),
+      });
+    };
+
+    it('resolveDispute refuses non-pending dispute with 409', async () => {
+      mockDisputeFindById({
+        _id: disputeId,
+        status: 'rejected',
+        itemId: { _id: itemId },
+      });
+
+      const res = await request(app)
+        .patch(`/api/disputes/${disputeId}/resolve`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ action: 'approve' });
+
+      expect(res.status).toBe(409);
+    });
+
+    it('resolveDispute approve refuses when item is not returned with 409', async () => {
+      mockDisputeFindById({
+        _id: disputeId,
+        status: 'pending',
+        itemId: { _id: itemId },
+      });
+      Item.findById.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({
+          _id: itemId,
+          title: 'Bag',
+          custodyStatus: 'recall_pending',
+        }),
+      });
+
+      const res = await request(app)
+        .patch(`/api/disputes/${disputeId}/resolve`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ action: 'approve' });
+
+      expect(res.status).toBe(409);
+    });
+
+    it('resolveDispute approve saves in transaction with ordered: true creates', async () => {
+      const disputeDoc = {
+        _id: disputeId,
+        status: 'pending',
+        itemId: { _id: itemId },
+        challengerId: { _id: challengerId, name: 'Challenger', email: 'c@campus.edu' },
+        currentOwnerId: { _id: ownerId, name: 'Owner', email: 'o@campus.edu' },
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const itemDoc = {
+        _id: itemId,
+        title: 'Backpack',
+        custodyStatus: 'returned',
+        isDisputed: true,
+        save: jest.fn().mockResolvedValue(true),
+      };
+
+      mockDisputeFindById(disputeDoc);
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+      Activity.create.mockClear();
+      Activity.create.mockResolvedValueOnce([{}]);
+      Notification.create.mockClear();
+      Notification.create.mockResolvedValueOnce([{}]);
+
+      const res = await request(app)
+        .patch(`/api/disputes/${disputeId}/resolve`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ action: 'approve', adminNotes: 'Valid proof' });
+
+      expect(res.status).toBe(200);
+      expect(disputeDoc.status).toBe('recall_pending');
+      expect(itemDoc.custodyStatus).toBe('recall_pending');
+      expect(disputeDoc.save).toHaveBeenCalledWith(expect.objectContaining({ session: expect.anything() }));
+      expect(itemDoc.save).toHaveBeenCalledWith(expect.objectContaining({ session: expect.anything() }));
+      expect(Activity.create).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ session: expect.anything(), ordered: true })
+      );
+      expect(Notification.create).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ session: expect.anything(), ordered: true })
+      );
+    });
+
+    it('admin closeDispute refuses recall_pending and ready_for_pickup with 409', async () => {
+      for (const status of ['recall_pending', 'ready_for_pickup']) {
+        Item.findById.mockReturnValueOnce({
+          populate: jest.fn().mockResolvedValue({
+            _id: itemId,
+            title: 'Laptop',
+            custodyStatus: status,
+          }),
+        });
+
+        const res = await request(app)
+          .patch(`/api/admin/items/${itemId}/close-dispute`)
+          .set('Cookie', [adminPanelCookie])
+          .set('X-CSRF-Token', csrfToken);
+
+        expect(res.status).toBe(409);
+      }
+    });
+
+    it('admin closeDispute rejects pending disputes for the item', async () => {
+      const itemDoc = {
+        _id: itemId,
+        title: 'Jacket',
+        custodyStatus: 'returned',
+        isDisputed: true,
+        handoverDate: new Date(),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Item.findById.mockReturnValueOnce({
+        populate: jest.fn().mockResolvedValue(itemDoc),
+      });
+      Dispute.updateMany.mockClear();
+      Dispute.updateMany.mockResolvedValueOnce({ modifiedCount: 1 });
+      Activity.create.mockResolvedValueOnce({});
+
+      const res = await request(app)
+        .patch(`/api/admin/items/${itemId}/close-dispute`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(res.status).toBe(200);
+      expect(itemDoc.isDisputed).toBe(false);
+      expect(Dispute.updateMany).toHaveBeenCalledWith(
+        { itemId: itemDoc._id, status: 'pending' },
+        { $set: { status: 'rejected' } }
+      );
+    });
+  });
+
+  describe('Test Suite 23: T12c Handover Requires Resolved Dispute and Admin-Only Disputes', () => {
+    const itemId = '507f1f77bcf86cd799439161';
+    const disputeId = '507f1f77bcf86cd799439162';
+    const claimId = '507f1f77bcf86cd799439163';
+    const facultyId = '507f1f77bcf86cd799439164';
+    const challengerId = '507f1f77bcf86cd799439165';
+    const spoofId = '507f1f77bcf86cd799439166';
+    const ownerId = '507f1f77bcf86cd799439167';
+    const studentId = '507f1f77bcf86cd799439168';
+
+    const mockFaculty = {
+      _id: facultyId,
+      name: 'Faculty CSE',
+      email: 'faculty12c@campus.edu',
+      role: 'faculty',
+      department: 'CSE Department',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+    const mockStudent = {
+      _id: studentId,
+      name: 'Student User',
+      email: 'student12c@campus.edu',
+      role: 'user',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let facultyCookie;
+    let studentCookie;
+    let adminPanelCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      facultyCookie = `token=${jwt.sign({ id: facultyId, userId: facultyId, role: 'faculty', tokenVersion: 0 }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+      studentCookie = `token=${jwt.sign({ id: studentId, userId: studentId, role: 'user', tokenVersion: 0 }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+      adminPanelCookie = `token=${jwt.sign({ email: 'admin@campus.edu', role: 'admin', isAdmin: true }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+    });
+
+    const mockAuthUser = (user) => {
+      const p = Promise.resolve(user);
+      p.select = jest.fn().mockResolvedValue(user);
+      User.findById.mockReturnValueOnce(p);
+    };
+
+    it('handoverItem refuses non-ready_for_pickup item with 409', async () => {
+      mockAuthUser(mockFaculty);
+      Item.findById.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({
+          _id: itemId,
+          title: 'Bag',
+          custodyStatus: 'department_received',
+          custodyDepartment: 'CSE Department',
+        }),
+      });
+
+      const res = await request(app)
+        .patch(`/api/items/${itemId}/handover`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(res.status).toBe(409);
+    });
+
+    it('handoverItem refuses when faculty department does not match item department with 403', async () => {
+      mockAuthUser(mockFaculty);
+      Item.findById.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({
+          _id: itemId,
+          title: 'Bag',
+          custodyStatus: 'ready_for_pickup',
+          custodyDepartment: 'ECE Department',
+        }),
+      });
+
+      const res = await request(app)
+        .patch(`/api/items/${itemId}/handover`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(res.status).toBe(403);
+    });
+
+    it('handoverItem refuses ready_for_pickup item without resolved dispute with 409', async () => {
+      mockAuthUser(mockFaculty);
+      Item.findById.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({
+          _id: itemId,
+          title: 'Bag',
+          custodyStatus: 'ready_for_pickup',
+          custodyDepartment: 'CSE Department',
+        }),
+      });
+      Dispute.findOne.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          session: jest.fn().mockResolvedValue(null),
+        }),
+      });
+
+      const res = await request(app)
+        .patch(`/api/items/${itemId}/handover`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(res.status).toBe(409);
+    });
+
+    it('handoverItem ignores challengerId/recipientId from body and uses dispute.challengerId', async () => {
+      mockAuthUser(mockFaculty);
+      const itemDoc = {
+        _id: itemId,
+        title: 'Watch',
+        custodyStatus: 'ready_for_pickup',
+        custodyDepartment: 'CSE Department',
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+      Dispute.findOne.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          session: jest.fn().mockResolvedValue({
+            _id: disputeId,
+            itemId,
+            challengerId,
+            currentOwnerId: ownerId,
+            status: 'ready_for_pickup',
+          }),
+        }),
+      });
+      Claim.findOne
+        .mockReturnValueOnce({ session: jest.fn().mockResolvedValue(null) })
+        .mockReturnValueOnce({ session: jest.fn().mockResolvedValue(null) })
+        .mockReturnValueOnce({ session: jest.fn().mockResolvedValue(null) });
+      Activity.create.mockClear();
+      Activity.create.mockResolvedValueOnce([{}]);
+      Notification.create.mockClear();
+      Notification.create.mockResolvedValueOnce([{}]);
+
+      const res = await request(app)
+        .patch(`/api/items/${itemId}/handover`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ challengerId: spoofId, recipientId: spoofId });
+
+      expect(res.status).toBe(200);
+      expect(Activity.create).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ userId: challengerId })]),
+        expect.objectContaining({ session: expect.anything(), ordered: true })
+      );
+      expect(Notification.create).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ userId: challengerId })]),
+        expect.objectContaining({ session: expect.anything(), ordered: true })
+      );
+    });
+
+    it('approveClaim ready_for_pickup refuses when claimant is not dispute challenger with 409', async () => {
+      mockAuthUser(mockFaculty);
+      Claim.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              session: jest.fn().mockResolvedValue({
+                _id: claimId,
+                department: 'CSE Department',
+                status: 'pending',
+                claimant: { _id: spoofId, name: 'Wrong User' },
+                itemId: { _id: itemId, title: 'Phone', custodyStatus: 'ready_for_pickup' },
+              }),
+            }),
+          }),
+        }),
+      });
+      Dispute.findOne.mockReturnValueOnce({
+        sort: jest.fn().mockReturnValue({
+          session: jest.fn().mockResolvedValue({
+            _id: disputeId,
+            itemId,
+            challengerId,
+            currentOwnerId: ownerId,
+            status: 'ready_for_pickup',
+          }),
+        }),
+      });
+
+      const res = await request(app)
+        .patch(`/api/claims/${claimId}/approve`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ verificationMethod: 'ID Card', verificationNotes: 'Checked' });
+
+      expect(res.status).toBe(409);
+    });
+
+    it('GET /api/items/ready-for-pickup enforces auth, faculty role, and department filter', async () => {
+      const unauth = await request(app).get('/api/items/ready-for-pickup');
+      expect(unauth.status).toBe(401);
+
+      mockAuthUser(mockStudent);
+      const studentRes = await request(app)
+        .get('/api/items/ready-for-pickup')
+        .set('Cookie', [studentCookie]);
+      expect(studentRes.status).toBe(403);
+
+      mockAuthUser(mockFaculty);
+      Item.find.mockClear();
+      Item.find.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue([
+              { _id: itemId, title: 'Recovered Keys', custodyStatus: 'ready_for_pickup', custodyDepartment: 'CSE Department' },
+            ]),
+          }),
+        }),
+      });
+      Dispute.findOne.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            sort: jest.fn().mockReturnValue({
+              lean: jest.fn().mockResolvedValue({
+                _id: disputeId,
+                challengerId: { _id: challengerId, name: 'Rightful Owner', email: 'ro@campus.edu' },
+                status: 'ready_for_pickup',
+              }),
+            }),
+          }),
+        }),
+      });
+
+      const facultyRes = await request(app)
+        .get('/api/items/ready-for-pickup')
+        .set('Cookie', [facultyCookie]);
+      expect(facultyRes.status).toBe(200);
+      expect(Item.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          custodyStatus: 'ready_for_pickup',
+          $or: [{ custodyDepartment: 'CSE Department' }, { custodyLocation: 'CSE Department' }],
+        })
+      );
+      expect(facultyRes.body).toHaveLength(1);
+      expect(facultyRes.body[0].challenger.name).toBe('Rightful Owner');
+    });
+
+    it('disputeRoutes refuses faculty with 403 on GET /, PATCH /:id/resolve, PATCH /:id/recover', async () => {
+      mockAuthUser(mockFaculty);
+      const getRes = await request(app)
+        .get('/api/disputes')
+        .set('Cookie', [facultyCookie]);
+      expect(getRes.status).toBe(403);
+
+      mockAuthUser(mockFaculty);
+      const resolveRes = await request(app)
+        .patch(`/api/disputes/${disputeId}/resolve`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ action: 'reject' });
+      expect(resolveRes.status).toBe(403);
+
+      mockAuthUser(mockFaculty);
+      const recoverRes = await request(app)
+        .patch(`/api/disputes/${disputeId}/recover`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+      expect(recoverRes.status).toBe(403);
+    });
+
+    it('disputeRoutes allows admin on GET /, PATCH /:id/resolve, PATCH /:id/recover', async () => {
+      Dispute.find.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              sort: jest.fn().mockReturnValue({
+                limit: jest.fn().mockResolvedValue([]),
+              }),
+            }),
+          }),
+        }),
+      });
+      const getRes = await request(app)
+        .get('/api/disputes')
+        .set('Cookie', [adminPanelCookie]);
+      expect(getRes.status).toBe(200);
+
+      const disputeDoc = {
+        _id: disputeId,
+        status: 'pending',
+        itemId: { _id: itemId },
+        challengerId: { _id: challengerId, name: 'Challenger', email: 'c@campus.edu' },
+        currentOwnerId: { _id: ownerId, name: 'Owner', email: 'o@campus.edu' },
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const itemDoc = {
+        _id: itemId,
+        title: 'Backpack',
+        custodyStatus: 'returned',
+        isDisputed: true,
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Dispute.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              session: jest.fn().mockResolvedValue(disputeDoc),
+            }),
+          }),
+        }),
+      });
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+      Activity.create.mockResolvedValueOnce([{}]);
+
+      const resolveRes = await request(app)
+        .patch(`/api/disputes/${disputeId}/resolve`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ action: 'reject' });
+      expect(resolveRes.status).toBe(200);
+
+      const recoverDisputeDoc = {
+        _id: disputeId,
+        status: 'recall_pending',
+        itemId: { _id: itemId },
+        challengerId: { _id: challengerId, name: 'Challenger', email: 'c@campus.edu' },
+        currentOwnerId: { _id: ownerId, name: 'Owner', email: 'o@campus.edu' },
+        save: jest.fn().mockResolvedValue(true),
+      };
+      const recoverItemDoc = {
+        _id: itemId,
+        title: 'Backpack',
+        custodyStatus: 'recall_pending',
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Dispute.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              session: jest.fn().mockResolvedValue(recoverDisputeDoc),
+            }),
+          }),
+        }),
+      });
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(recoverItemDoc) });
+      Notification.create.mockResolvedValueOnce([{}]);
+      Activity.create.mockResolvedValueOnce([{}]);
+
+      const recoverRes = await request(app)
+        .patch(`/api/disputes/${disputeId}/recover`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken);
+      expect(recoverRes.status).toBe(200);
     });
   });
 });

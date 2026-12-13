@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import ItemCard from '../components/ItemCard';
-import { fetchItems, getRecentlyReturned, disputeItemHandover } from '../services/api';
+import { fetchItems, getRecentlyReturned, submitDispute } from '../services/api';
 import type { Item, ItemType } from '../types';
 import { CATEGORIES } from '../types';
 
@@ -132,9 +132,9 @@ export default function Dashboard() {
     setDisputeError('');
 
     try {
-      await disputeItemHandover(disputingClaim.itemId._id, {
+      await submitDispute(disputingClaim.itemId._id, {
         reason: disputeReason.trim(),
-        proofUrl: disputeProofUrl.trim(),
+        proofUrl: disputeProofUrl.trim() || undefined,
       });
 
       // Update state in-place so card immediately reflects the dispute
@@ -143,9 +143,11 @@ export default function Dashboard() {
           c._id === disputingClaim._id && c.itemId
             ? {
                 ...c,
+                canDispute: false,
                 itemId: {
                   ...c.itemId,
                   isDisputed: true,
+                  canDispute: false,
                   disputeReason: disputeReason.trim(),
                   disputeProofUrl: disputeProofUrl.trim(),
                 },

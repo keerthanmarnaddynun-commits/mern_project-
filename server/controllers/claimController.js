@@ -505,7 +505,23 @@ const approveClaim = async (req, res) => {
         status: { $in: ['resolved', 'ready_for_pickup'] },
       }).sort({ updatedAt: -1 }).session(session);
 
-      const originalOwnerId = dispute?.currentOwnerId;
+      if (!dispute || !dispute.challengerId) {
+        await session.abortTransaction();
+        return res.status(409).json({
+          message: 'A resolved dispute is required to approve this handover.',
+        });
+      }
+
+      const claimUserId = (claim.claimant?._id || claim.claimant)?.toString();
+      const disputeChallengerId = (dispute.challengerId?._id || dispute.challengerId)?.toString();
+      if (!claimUserId || claimUserId !== disputeChallengerId) {
+        await session.abortTransaction();
+        return res.status(409).json({
+          message: 'Only the dispute challenger can receive this item.',
+        });
+      }
+
+      const originalOwnerId = dispute.currentOwnerId;
 
       // 2. Find original incorrect claim and update status to 'revoked'
       let incorrectClaim = null;

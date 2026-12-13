@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
-import { fetchItemById, deleteItem, getSimilarItems, createClaim, getClaimStatus, updateItem, getMyReports, createManualClaim, disputeItemHandover, resubmitClaim, submitDispute, handoverItem } from '../services/api';
+import { fetchItemById, deleteItem, getSimilarItems, createClaim, getClaimStatus, updateItem, getMyReports, createManualClaim, resubmitClaim, submitDispute, handoverItem } from '../services/api';
 import type { ClaimStatusResponse, Item, SimilarItemMatch } from '../types';
 import { CATEGORIES } from '../types';
 import { useAuth } from '../context/AuthContext';

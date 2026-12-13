@@ -63,6 +63,28 @@ export async function fetchAwaitingReceipt(): Promise<Item[]> {
   return Array.isArray(response.data) ? response.data : [];
 }
 
+export interface ReadyForPickupDisputeItem {
+  _id: string;
+  title: string;
+  category?: string;
+  location?: string;
+  custodyStatus: string;
+  custodyDepartment?: string | null;
+  custodyLocation?: string | null;
+  updatedAt?: string;
+  disputeId: string;
+  challenger: {
+    _id: string;
+    name: string;
+    email?: string;
+  };
+}
+
+export async function fetchReadyForPickupDisputes(): Promise<ReadyForPickupDisputeItem[]> {
+  const response = await API.get('/items/ready-for-pickup');
+  return Array.isArray(response.data) ? response.data : [];
+}
+
 export async function fetchItemById(id: string): Promise<Item | null> {
   const response = await API.get(`/items/${id}`);
   return response.data || null;
@@ -215,11 +237,6 @@ export const resubmitClaim = async (
 
 export const getRecentlyReturned = async () => {
   const { data } = await API.get('/claims/recently-returned');
-  return data;
-};
-
-export const disputeItemHandover = async (itemId: string, payload: { reason: string; proofUrl: string }) => {
-  const { data } = await API.post('/items/' + itemId + '/dispute', payload);
   return data;
 };
 
