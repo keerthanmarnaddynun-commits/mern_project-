@@ -6,10 +6,7 @@ const {
   loginAdmin,
   getOverview,
   getClaims,
-  approveClaim,
-  rejectClaim,
   getAdminAwaitingPickupClaims,
-  markAdminClaimHandedOver,
   getAllItems,
   getActivity,
   closeDispute,
@@ -24,9 +21,6 @@ router.post('/login', loginAdmin);
 router.get('/overview', protectAdmin, getOverview);
 router.get('/claims', protectAdmin, getClaims);
 router.get('/claims/awaiting-pickup', protectAdmin, getAdminAwaitingPickupClaims);
-router.patch('/claims/:claimId/approve', protectAdmin, validateObjectId('claimId'), approveClaim);
-router.patch('/claims/:claimId/mark-handed-over', protectAdmin, validateObjectId('claimId'), markAdminClaimHandedOver);
-router.patch('/claims/:claimId/reject', protectAdmin, validateObjectId('claimId'), rejectClaim);
 router.get('/items', protectAdmin, getAllItems);
 router.patch('/items/:id/handover', protectAdmin, validateObjectId, handoverItem);
 router.patch('/items/:id/close-dispute', protectAdmin, validateObjectId, closeDispute);

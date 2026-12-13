@@ -1120,22 +1120,6 @@ const ClaimsTab = () => {
   >([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [confirmModal, setConfirmModal] = useState<{
-    id: string;
-    type: 'approve' | 'reject' | 'handover';
-  } | null>(null);
-  const [actionLoading, setActionLoading] = useState(false);
-  const [notification, setNotification] = useState<{
-    message: string;
-    type: 'success' | 'error';
-  } | null>(null);
-
-  useEffect(() => {
-    if (notification) {
-      const timer = setTimeout(() => setNotification(null), 6000);
-      return () => clearTimeout(timer);
-    }
-  }, [notification]);
 
   const fetchClaims = () => {
     setLoading(true);
@@ -1152,111 +1136,18 @@ const ClaimsTab = () => {
     fetchClaims();
   }, []);
 
-  const handleApproveClick = (id: string) => {
-    setConfirmModal({ id, type: 'approve' });
-  };
-
-  const handleRejectClick = (id: string) => {
-    setConfirmModal({ id, type: 'reject' });
-  };
-
-  const executeApprove = async () => {
-    if (!confirmModal) return;
-    setActionLoading(true);
-    try {
-      const res = await adminApi.approveClaim(confirmModal.id);
-      setNotification({
-        message: `${res.message} Auto-rejected ${res.autoRejectedCount} other claim(s).`,
-        type: 'success',
-      });
-      setConfirmModal(null);
-      fetchClaims();
-    } catch (err: any) {
-      setNotification({
-        message: err.message || 'Failed to approve claim.',
-        type: 'error',
-      });
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const executeMarkHandedOver = async () => {
-    if (!confirmModal) return;
-    setActionLoading(true);
-    try {
-      const res = await adminApi.markClaimHandedOver(confirmModal.id);
-      setNotification({
-        message: res.message || 'Item marked as handed over successfully.',
-        type: 'success',
-      });
-      setConfirmModal(null);
-      fetchClaims();
-    } catch (err: unknown) {
-      setNotification({
-        message: err instanceof Error ? err.message : 'Failed to mark item as handed over.',
-        type: 'error',
-      });
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const executeReject = async () => {
-    if (!confirmModal) return;
-    setActionLoading(true);
-    try {
-      await adminApi.rejectClaim(confirmModal.id);
-      setNotification({
-        message: 'Claim rejected successfully.',
-        type: 'success',
-      });
-      setConfirmModal(null);
-      fetchClaims();
-    } catch (err: any) {
-      setNotification({
-        message: err.message || 'Failed to reject claim.',
-        type: 'error',
-      });
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
   if (loading && claims.length === 0) return <div>Loading claims...</div>;
   if (error) return <div className="text-red-500">{error}</div>;
 
   return (
     <div className="relative">
-      {/* Toast Notification */}
-      {notification && (
-        <div
-          className={`fixed top-4 right-4 z-[110] px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-3 animate-in slide-in-from-top-4 duration-300 border ${
-            notification.type === 'success'
-              ? 'bg-emerald-50 border-emerald-100 text-emerald-800'
-              : 'bg-red-50 border-red-100 text-red-800'
-          }`}
-        >
-          {notification.type === 'success' ? (
-            <CheckCircle className="w-5 h-5 text-emerald-600" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 text-red-600" />
-          )}
-          <p className="text-sm font-bold">{notification.message}</p>
-          <button
-            onClick={() => setNotification(null)}
-            className="ml-2 p-1 hover:bg-black/5 rounded-lg transition-colors"
-          >
-            <X className="w-4 h-4 opacity-50" />
-          </button>
-        </div>
-      )}
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex justify-between items-center mb-2">
         <h2 className="text-2xl font-bold text-gray-800">Pending Claims Review</h2>
         <button onClick={fetchClaims} className="text-indigo-600 hover:text-indigo-800 text-sm font-medium">
           Refresh
         </button>
       </div>
+      <p className="text-sm text-gray-500 mb-6">Claims are decided by department faculty.</p>
 
       {claims.length === 0 ? (
         <div className="bg-white p-8 rounded-lg shadow text-center text-gray-500">
@@ -1422,20 +1313,6 @@ const ClaimsTab = () => {
                   </div>
                 </div>
 
-                <div className="bg-gray-50 px-6 py-4 border-t border-gray-200 flex justify-end space-x-4">
-                  <button
-                    onClick={() => handleRejectClick(claim._id)}
-                    className="px-4 py-2 border border-red-300 text-red-700 rounded-md hover:bg-red-50 font-medium transition-colors"
-                  >
-                    Reject Claim
-                  </button>
-                  <button
-                    onClick={() => handleApproveClick(claim._id)}
-                    className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 font-medium transition-colors shadow-sm"
-                  >
-                    Approve Claim
-                  </button>
-                </div>
               </div>
             );
           })}
@@ -1472,91 +1349,11 @@ const ClaimsTab = () => {
                     })}
                   </p>
                 </div>
-                <button
-                  onClick={() => setConfirmModal({ id: claim._id, type: 'handover' })}
-                  className="px-4 py-2 bg-emerald-600 text-white rounded-md hover:bg-emerald-700 font-medium transition-colors shadow-sm"
-                >
-                  Mark as handed over
-                </button>
               </div>
             ))}
           </div>
         )}
       </div>
-
-      {/* Confirmation Modal */}
-      {confirmModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-100 animate-in zoom-in duration-200">
-            <div className="p-6 sm:p-8">
-              <div className="flex justify-between items-start mb-6">
-                <div
-                  className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm ${
-                  confirmModal.type === 'reject' ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'
-                }`}
-              >
-                {confirmModal.type === 'reject' ? (
-                  <AlertTriangle className="w-6 h-6" />
-                ) : (
-                  <CheckCircle className="w-6 h-6" />
-                )}
-              </div>
-              <button onClick={() => setConfirmModal(null)} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">
-                <X className="w-5 h-5 text-gray-400" />
-              </button>
-            </div>
-
-            <h2 className="text-2xl font-bold text-gray-900 mb-2">
-              {confirmModal.type === 'approve'
-                ? 'Approve claim?'
-                : confirmModal.type === 'handover'
-                ? 'Mark as handed over?'
-                : 'Reject claim?'}
-            </h2>
-            <p className="text-gray-500 text-sm leading-relaxed mb-8">
-              {confirmModal.type === 'approve'
-                ? 'This will approve the claim, mark the item as ready for collection, and may auto-reject other pending claims for this found item.'
-                : confirmModal.type === 'handover'
-                ? 'Confirm that the item has been physically handed over to the approved claimant. This will mark the item as returned.'
-                : 'This will reject the claim. The linked items will remain active.'}
-            </p>
-
-            <div className="flex flex-col gap-3">
-              <button
-                onClick={
-                  confirmModal.type === 'approve'
-                    ? executeApprove
-                    : confirmModal.type === 'handover'
-                    ? executeMarkHandedOver
-                    : executeReject
-                }
-                disabled={actionLoading}
-                className={`w-full py-4 text-white font-bold rounded-2xl transition-all shadow-xl active:scale-[0.98] disabled:opacity-50 ${
-                  confirmModal.type === 'reject'
-                    ? 'bg-red-600 hover:bg-red-700 shadow-red-100'
-                    : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-100'
-                }`}
-              >
-                {actionLoading
-                  ? 'Processing...'
-                  : confirmModal.type === 'approve'
-                  ? 'Approve Claim'
-                  : confirmModal.type === 'handover'
-                  ? 'Mark as handed over'
-                  : 'Reject Claim'}
-              </button>
-                <button
-                  onClick={() => setConfirmModal(null)}
-                  disabled={actionLoading}
-                  className="w-full py-4 bg-white text-gray-700 font-bold rounded-2xl border border-gray-200 hover:bg-gray-50 transition-all active:scale-[0.98] disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
