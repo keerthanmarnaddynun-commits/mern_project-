@@ -177,6 +177,16 @@ export const getDepartmentClaims = async () => {
   return data;
 };
 
+export const getAwaitingPickupClaims = async () => {
+  const { data } = await API.get('/claims/awaiting-pickup');
+  return Array.isArray(data) ? data : [];
+};
+
+export const markClaimHandedOver = async (claimId: string) => {
+  const { data } = await API.patch(`/claims/${claimId}/mark-handed-over`);
+  return data;
+};
+
 export const approveClaim = async (
   claimId: string,
   data: { verificationMethod: string; verificationNotes: string }

@@ -13,6 +13,8 @@ const {
   facultyApproveClaim,
   rejectClaim,
   getRecentlyReturned,
+  getAwaitingPickupClaims,
+  markClaimHandedOver,
   resubmitClaim,
   updateClaim,
   deleteClaim,
@@ -26,8 +28,10 @@ router.get('/item/:itemId/status', protect, validateObjectId('itemId'), getClaim
 
 // Faculty & Admin restricted department views and actions
 router.get('/department', protect, authorize('admin', 'faculty'), getDepartmentClaims);
+router.get('/awaiting-pickup', protect, authorize('faculty'), getAwaitingPickupClaims);
 router.patch('/:id/approve', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, approveClaim);
 router.patch('/:id/faculty-approve', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, approveClaim);
+router.patch('/:id/mark-handed-over', protect, requireVerifiedEmail, authorize('faculty'), validateObjectId, markClaimHandedOver);
 router.patch('/:id/reject', protect, requireVerifiedEmail, authorize('admin', 'faculty'), validateObjectId, rejectClaim);
 
 // User claim creation and resubmission

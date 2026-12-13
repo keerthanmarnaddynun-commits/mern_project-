@@ -524,6 +524,7 @@ const createItem = async (req, res) => {
 
 const LOCKED_CUSTODY_STATUSES = [
   'department_received',
+  'awaiting_pickup',
   'ready_for_pickup',
   'recall_pending',
   'returned',
@@ -614,7 +615,12 @@ const updateItem = async (req, res) => {
     if (item.type === 'found') {
       const hasCustodyInfo = !!(item.custodyLocation || item.custodyDepartment);
       if (hasCustodyInfo) {
-        item.custodyStatus = item.status === 'resolved' || item.is_resolved ? 'returned' : (item.custodyStatus === 'department_received' ? 'department_received' : 'awaiting_confirmation');
+        item.custodyStatus =
+          item.status === 'resolved' || item.is_resolved
+            ? 'returned'
+            : item.custodyStatus === 'department_received' || item.custodyStatus === 'awaiting_pickup'
+              ? item.custodyStatus
+              : 'awaiting_confirmation';
         if (!item.handoverDate) {
           item.handoverDate = new Date();
         }
@@ -712,6 +718,7 @@ const getSimilarItems = async (req, res) => {
       type: oppositeType,
       status: 'pending',
       category: current.category,
+      custodyStatus: { $ne: 'awaiting_pickup' },
       _id: { $ne: current._id },
     })
       .select(PUBLIC_ITEM_FIELDS)

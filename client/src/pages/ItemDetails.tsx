@@ -631,6 +631,10 @@ export default function ItemDetails() {
                   <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide bg-blue-100 text-blue-800 border border-blue-300 animate-pulse">
                     📦 Ready for Pickup
                   </span>
+                ) : targetItem.custodyStatus === 'awaiting_pickup' ? (
+                  <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide bg-emerald-100 text-emerald-800 border border-emerald-300">
+                    Approved, ready for collection
+                  </span>
                 ) : targetItem.status === 'pending' ? (
                   <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wide bg-amber-100 text-amber-700">
                     Status: Active
@@ -770,6 +774,17 @@ export default function ItemDetails() {
                       </p>
                     )}
                   </div>
+                ) : targetItem?.custodyStatus === 'awaiting_pickup' ? (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2">
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      Approved, ready for collection
+                    </span>
+                    <p className="text-sm text-emerald-950 font-medium">
+                      {claimStatus?.claimStatus === 'approved'
+                        ? `Your claim is approved. Please collect this item from ${claimStatus?.collectFrom || 'the department'}.`
+                        : 'This item is approved for collection and has not yet been marked as handed over.'}
+                    </p>
+                  </div>
                 ) : targetItem?.custodyStatus === 'returned' ? (
                   <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 space-y-3">
                     <div className="flex items-center justify-between flex-wrap gap-2">
@@ -883,7 +898,9 @@ export default function ItemDetails() {
                       <div className="flex items-center gap-2 p-3.5 bg-emerald-50 border border-emerald-100 rounded-xl text-emerald-800 text-sm font-medium mb-4">
                         <CheckCircle className="w-4 h-4 flex-shrink-0" />
                         {claimStatus?.claimStatus === 'approved'
-                          ? 'Claim Approved'
+                          ? (targetItem.custodyStatus === 'awaiting_pickup'
+                              ? `Approved, ready for collection. Please collect this item from ${claimStatus?.collectFrom || 'the department'}.`
+                              : 'Claim Approved')
                           : (claimStatus?.hasClaimed && !claimSubmitted ? 'Claim already submitted' : 'Claim Submitted')}
                       </div>
                     )}
@@ -959,7 +976,17 @@ export default function ItemDetails() {
                       </div>
                     )}
 
-                    {!claimSuccessBanner && targetItem.custodyStatus !== 'department_received' ? (
+                    {!claimSuccessBanner && targetItem.custodyStatus === 'awaiting_pickup' ? (
+                      <div className="mb-5 flex items-start gap-3 p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-sm">
+                        <AlertCircle className="w-5 h-5 flex-shrink-0 text-emerald-600 mt-0.5" />
+                        <div>
+                          <p className="font-semibold text-emerald-900">Approved, ready for collection</p>
+                          <p className="mt-0.5 text-emerald-800 text-xs sm:text-sm">
+                            This item is already approved for another student.
+                          </p>
+                        </div>
+                      </div>
+                    ) : !claimSuccessBanner && targetItem.custodyStatus !== 'department_received' ? (
                       <div className="mb-5 flex items-start gap-3 p-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-sm">
                         <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600 mt-0.5" />
                         <div>

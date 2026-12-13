@@ -133,7 +133,9 @@ export default function NotificationCenter({
       id: `submitted-${c._id}`,
       type: (c.status === 'rejected' ? 'claim_rejected' : 'submitted') as 'claim_rejected' | 'submitted',
       status: c.status,
-      message: `Your claim for "${c.itemId?.title || 'Unknown Item'}" was ${c.status}`,
+      message: c.status === 'approved'
+        ? `Your claim for "${c.itemId?.title || 'Unknown Item'}" was approved. Please collect the item from the department.`
+        : `Your claim for "${c.itemId?.title || 'Unknown Item'}" was ${c.status}`,
       timestamp: c.updatedAt || c.createdAt,
       claim: c,
       itemId: typeof c.itemId === 'string' ? c.itemId : c.itemId?._id,
@@ -141,7 +143,7 @@ export default function NotificationCenter({
       reason: c.reason || c.reasonText,
     })),
     ...myReports
-      .filter((item) => item.type === 'found' && (item.custodyStatus === 'department_received' || item.custodyStatus === 'returned'))
+      .filter((item) => item.type === 'found' && (item.custodyStatus === 'department_received' || item.custodyStatus === 'awaiting_pickup' || item.custodyStatus === 'returned'))
       .map((item) => ({
         id: `verified-${item._id}`,
         type: 'item_verified' as const,
