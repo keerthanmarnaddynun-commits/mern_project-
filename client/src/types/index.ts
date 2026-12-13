@@ -24,6 +24,7 @@ export interface Item {
   handoverNotes?: string | null;
   handoverDate?: string | null;
   isDisputed?: boolean;
+  canDispute?: boolean;
   disputeReason?: string | null;
   disputeProofUrl?: string | null;
   dispute?: Dispute | null;

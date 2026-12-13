@@ -7,6 +7,11 @@ const Notification = require('../models/Notification');
 const auditLogger = require('../utils/auditLogger');
 const { matchOppositePendingSameCategory, confidenceRank } = require('../utils/itemSimilarity');
 const { extractKeyword } = require('../utils/titleKeyword');
+const {
+  DISPUTE_WINDOW_CLOSED_MSG,
+  isWithinDisputeWindow,
+  computeCanDispute,
+} = require('./disputeController');
 
 const PUBLIC_ITEM_FIELDS =
   '_id title description category type location date_occurred image_url status createdAt postedBy custodyStatus is_resolved isDisputed';
@@ -210,6 +215,27 @@ const getItemById = async (req, res) => {
         itemObj.dispute = dispute;
       }
     }
+
+    let canDispute = false;
+    if (
+      req.user?._id &&
+      item.custodyStatus === 'returned' &&
+      !item.isDisputed &&
+      isWithinDisputeWindow(item)
+    ) {
+      const approvedClaim = await Claim.findOne({
+        itemId: item._id,
+        status: 'approved',
+      })
+        .select('claimant')
+        .lean();
+      canDispute = computeCanDispute({
+        item,
+        userId: req.user._id,
+        approvedClaimantId: approvedClaim?.claimant,
+      });
+    }
+    itemObj.canDispute = canDispute;
 
     res.status(200).json(itemObj);
   } catch (error) {
@@ -862,10 +888,28 @@ const disputeItemHandover = async (req, res) => {
       });
     }
 
+    if (!isWithinDisputeWindow(item)) {
+      return res.status(400).json({
+        message: DISPUTE_WINDOW_CLOSED_MSG,
+      });
+    }
+
+    if (item.postedBy && item.postedBy.toString() === req.user._id.toString()) {
+      return res.status(403).json({
+        message: 'You cannot dispute an item you reported.',
+      });
+    }
+
     const approvedClaim = await Claim.findOne({
       itemId: item._id,
       status: 'approved',
     });
+
+    if (approvedClaim?.claimant && approvedClaim.claimant.toString() === req.user._id.toString()) {
+      return res.status(400).json({
+        message: 'You cannot dispute an item that was returned to you.',
+      });
+    }
 
     const currentOwnerId = approvedClaim?.claimant || item.postedBy;
 

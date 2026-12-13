@@ -6,6 +6,38 @@ const Activity = require('../models/Activity');
 const Notification = require('../models/Notification');
 const auditLogger = require('../utils/auditLogger');
 
+const DISPUTE_WINDOW_DAYS = 7;
+const DISPUTE_WINDOW_MS = DISPUTE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+const DISPUTE_WINDOW_CLOSED_MSG = 'The 7-day dispute window has closed.';
+
+const toIdString = (val) => {
+  if (!val) return null;
+  if (typeof val === 'object' && val._id) return val._id.toString();
+  return val.toString();
+};
+
+const isWithinDisputeWindow = (item, now = Date.now()) => {
+  if (!item || !item.handoverDate) return false;
+  const handoverMs = new Date(item.handoverDate).getTime();
+  if (Number.isNaN(handoverMs)) return false;
+  return now - handoverMs <= DISPUTE_WINDOW_MS;
+};
+
+const computeCanDispute = ({ item, userId, approvedClaimantId, now = Date.now() }) => {
+  if (!userId || !item) return false;
+  if (item.custodyStatus !== 'returned') return false;
+  if (item.isDisputed) return false;
+  if (!isWithinDisputeWindow(item, now)) return false;
+
+  const uid = toIdString(userId);
+  const finderId = toIdString(item.postedBy);
+  const claimantId = toIdString(approvedClaimantId);
+
+  if (finderId && uid === finderId) return false;
+  if (claimantId && uid === claimantId) return false;
+  return true;
+};
+
 const submitDispute = async (req, res) => {
   const itemId = req.body.itemId || req.params.itemId;
   const { reason, proofUrl } = req.body || {};
@@ -50,6 +82,20 @@ const submitDispute = async (req, res) => {
       await session.abortTransaction();
       return res.status(400).json({
         message: 'Only items with returned custody status can be disputed.',
+      });
+    }
+
+    if (!isWithinDisputeWindow(item)) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        message: DISPUTE_WINDOW_CLOSED_MSG,
+      });
+    }
+
+    if (item.postedBy && toIdString(item.postedBy) === req.user._id.toString()) {
+      await session.abortTransaction();
+      return res.status(403).json({
+        message: 'You cannot dispute an item you reported.',
       });
     }
 
@@ -410,6 +456,11 @@ const confirmReturn = async (req, res) => {
 };
 
 module.exports = {
+  DISPUTE_WINDOW_DAYS,
+  DISPUTE_WINDOW_MS,
+  DISPUTE_WINDOW_CLOSED_MSG,
+  isWithinDisputeWindow,
+  computeCanDispute,
   submitDispute,
   getAllDisputes,
   resolveDispute,

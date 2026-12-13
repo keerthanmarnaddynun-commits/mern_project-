@@ -341,6 +341,7 @@ export default function ItemDetails() {
       await createClaim(item._id);
       setClaimError('');
       setClaimSubmitted(true);
+      setClaimStatus(prev => prev ? { ...prev, hasClaimed: true, canClaim: false, canResubmit: false, claimStatus: 'pending' } : null);
     } catch (err: unknown) {
       if (axios.isAxiosError(err)) {
         const status = err.response?.status;
@@ -592,7 +593,6 @@ export default function ItemDetails() {
     const targetIsLost = targetItem.type === 'lost';
     const targetItemReporterId = (targetItem.postedBy as any)?._id || targetItem.postedBy;
     const targetIsOwner = user != null && String(user._id) === String(targetItemReporterId);
-    const isOriginalReporter = targetIsOwner;
     const targetIsPending = targetItem.status === 'pending' && !targetItem.is_resolved;
 
     return (
@@ -916,7 +916,7 @@ export default function ItemDetails() {
                                 </p>
                               </div>
                             </div>
-                            {!targetItem.isDisputed && !isOriginalReporter && (
+                            {Boolean(targetItem.canDispute) && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1086,7 +1086,7 @@ export default function ItemDetails() {
                           🚨 You have disputed this handover. An administrator is investigating.
                         </div>
                       ) : (
-                        !isOriginalReporter && (
+                        Boolean(targetItem.canDispute) && (
                           <div className="p-3.5 bg-orange-50 border border-orange-200 rounded-xl flex items-center justify-between gap-3 flex-wrap">
                             <div>
                               <p className="text-sm font-bold text-orange-950">Was this item handed to the wrong person?</p>
