@@ -10,6 +10,7 @@ const {
   getEligibleUserLostFilter,
 } = require('../utils/itemSimilarity');
 const { extractKeyword } = require('../utils/titleKeyword');
+const { isWithinDisputeWindow, computeCanDispute } = require('./disputeController');
 
 const PUBLIC_ITEM_FIELDS =
   '_id title description category type location date_occurred image_url status createdAt postedBy custodyStatus is_resolved isDisputed';
@@ -752,20 +753,44 @@ const rejectClaim = async (req, res) => {
 
 const getRecentlyReturned = async (req, res) => {
   try {
+    const now = Date.now();
     const claims = await Claim.find({
       status: 'approved',
-      updatedAt: { $gte: new Date(Date.now() - 48 * 60 * 60 * 1000) },
     })
-      .populate('itemId', PUBLIC_ITEM_FIELDS)
+      .populate('itemId', `${PUBLIC_ITEM_FIELDS} handoverDate`)
       .populate('lostItemId', PUBLIC_ITEM_FIELDS)
       .populate('claimant', PUBLIC_USER_FIELDS)
       .sort({ updatedAt: -1 })
       .limit(100)
       .lean();
 
-    const returnedClaims = claims.filter(
-      (claim) => claim.itemId && claim.itemId.custodyStatus === 'returned'
-    );
+    const returnedClaims = claims
+      .filter(
+        (claim) =>
+          claim.itemId &&
+          claim.itemId.custodyStatus === 'returned' &&
+          isWithinDisputeWindow(claim.itemId, now)
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.itemId.handoverDate).getTime() -
+          new Date(a.itemId.handoverDate).getTime()
+      )
+      .map((claim) => {
+        const canDispute = computeCanDispute({
+          item: claim.itemId,
+          userId: req.user?._id,
+          approvedClaimantId: claim.claimant?._id || claim.claimant,
+          now,
+        });
+        const itemCopy = { ...claim.itemId };
+        delete itemCopy.handoverDate;
+        return {
+          ...claim,
+          itemId: itemCopy,
+          canDispute,
+        };
+      });
 
     return res.status(200).json(returnedClaims);
   } catch (error) {

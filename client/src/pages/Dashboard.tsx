@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import ItemCard from '../components/ItemCard';
-import { useAuth } from '../context/AuthContext';
 import { fetchItems, getRecentlyReturned, disputeItemHandover } from '../services/api';
 import type { Item, ItemType } from '../types';
 import { CATEGORIES } from '../types';
@@ -34,10 +33,10 @@ interface ReturnedClaim {
   };
   itemId?: Item;
   lostItemId?: Item;
+  canDispute?: boolean;
 }
 
 export default function Dashboard() {
-  const { user } = useAuth();
   const [items, setItems] = useState<Item[]>([]);
   const [returnedClaims, setReturnedClaims] = useState<ReturnedClaim[]>([]);
   const [loading, setLoading] = useState(true);
@@ -330,26 +329,24 @@ export default function Dashboard() {
               <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto mb-3" />
               <h3 className="text-lg font-semibold text-gray-700 mb-1">No recently returned items</h3>
               <p className="text-gray-400 text-sm max-w-md mx-auto">
-                No items have been marked as returned within the last 48 hours. Items returned by faculty appear here automatically.
+                No items have been marked as returned within the last 7 days. Items returned by faculty appear here automatically.
               </p>
             </div>
           ) : (
             <>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                 <p className="text-sm text-gray-500">
-                  Showing {filteredReturned.length} recently returned {filteredReturned.length === 1 ? 'item' : 'items'} in the last 48 hours
+                  Showing {filteredReturned.length} recently returned {filteredReturned.length === 1 ? 'item' : 'items'} in the last 7 days
                   {categoryFilter !== 'All' && ` in ${categoryFilter}`}
                   {search && ` matching "${search}"`}
                 </p>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 w-fit">
                   <Clock className="w-3.5 h-3.5 text-emerald-600" />
-                  48-Hour Public Audit Ledger
+                  7-Day Public Audit Ledger
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {filteredReturned.map((claim) => {
-                  const itemReporterId = (claim.itemId?.postedBy as any)?._id || claim.itemId?.postedBy;
-                  const isOriginalReporter = Boolean(user?._id && itemReporterId && String(user._id) === String(itemReporterId));
                   const isItemDisputed = Boolean(claim.itemId?.isDisputed);
 
                   return (
@@ -424,7 +421,7 @@ export default function Dashboard() {
                             🚨 Handover Disputed
                           </span>
                         ) : (
-                          !isOriginalReporter && (
+                          Boolean(claim.canDispute) && (
                             <button
                               type="button"
                               onClick={() => handleOpenDisputeModal(claim)}

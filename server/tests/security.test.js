@@ -2591,5 +2591,305 @@ describe('Security & Access Control Integration Tests', () => {
       expect(itemDoc.save).toHaveBeenCalled();
     });
   });
+
+  describe('Test Suite 21: T12a Dispute Window and Eligibility', () => {
+    const itemId = '507f1f77bcf86cd799439141';
+    const finderId = '507f1f77bcf86cd799439142';
+    const claimantId = '507f1f77bcf86cd799439143';
+    const otherId = '507f1f77bcf86cd799439144';
+
+    const mockFinder = {
+      _id: finderId,
+      name: 'Finder User',
+      email: 'finder12a@campus.edu',
+      role: 'user',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+    const mockClaimant = {
+      _id: claimantId,
+      name: 'Claimant User',
+      email: 'claimant12a@campus.edu',
+      role: 'user',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+    const mockOther = {
+      _id: otherId,
+      name: 'Other User',
+      email: 'other12a@campus.edu',
+      role: 'user',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let finderCookie;
+    let claimantCookie;
+    let otherCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      finderCookie = `token=${jwt.sign({ id: finderId, userId: finderId, role: 'user', tokenVersion: 0 }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+      claimantCookie = `token=${jwt.sign({ id: claimantId, userId: claimantId, role: 'user', tokenVersion: 0 }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+      otherCookie = `token=${jwt.sign({ id: otherId, userId: otherId, role: 'user', tokenVersion: 0 }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+    });
+
+    const mockAuthUser = (user) => {
+      const p = Promise.resolve(user);
+      p.select = jest.fn().mockResolvedValue(user);
+      User.findById.mockReturnValueOnce(p);
+    };
+
+    const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+    it('POST /api/disputes refuses after 7 days', async () => {
+      mockAuthUser(mockOther);
+      const itemDoc = {
+        _id: itemId,
+        title: 'Returned Bottle',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: daysAgo(8),
+      };
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+
+      const res = await request(app)
+        .post('/api/disputes')
+        .set('Cookie', [otherCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ itemId, reason: 'Mine' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('The 7-day dispute window has closed.');
+    });
+
+    it('POST /api/disputes refuses when handoverDate is missing', async () => {
+      mockAuthUser(mockOther);
+      const itemDoc = {
+        _id: itemId,
+        title: 'Returned Bottle',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: null,
+      };
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+
+      const res = await request(app)
+        .post('/api/disputes')
+        .set('Cookie', [otherCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ itemId, reason: 'Mine' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('The 7-day dispute window has closed.');
+    });
+
+    it('POST /api/disputes refuses the finder', async () => {
+      mockAuthUser(mockFinder);
+      const itemDoc = {
+        _id: itemId,
+        title: 'Returned Bottle',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: daysAgo(2),
+      };
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+
+      const res = await request(app)
+        .post('/api/disputes')
+        .set('Cookie', [finderCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ itemId, reason: 'Finder dispute' });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('POST /api/disputes refuses the approved claimant', async () => {
+      mockAuthUser(mockClaimant);
+      const itemDoc = {
+        _id: itemId,
+        title: 'Returned Bottle',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: daysAgo(2),
+      };
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+      Claim.findOne.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({ _id: 'c1', itemId, status: 'approved', claimant: claimantId }),
+      });
+
+      const res = await request(app)
+        .post('/api/disputes')
+        .set('Cookie', [claimantCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ itemId, reason: 'Own handover' });
+
+      expect(res.status).toBe(400);
+    });
+
+    it('POST /api/items/:id/dispute refuses after 7 days', async () => {
+      mockAuthUser(mockOther);
+      Item.findById.mockResolvedValueOnce({
+        _id: itemId,
+        title: 'Returned Watch',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: daysAgo(9),
+      });
+
+      const res = await request(app)
+        .post(`/api/items/${itemId}/dispute`)
+        .set('Cookie', [otherCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ reason: 'Too late' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('The 7-day dispute window has closed.');
+    });
+
+    it('POST /api/items/:id/dispute refuses finder and approved claimant', async () => {
+      mockAuthUser(mockFinder);
+      Item.findById.mockResolvedValueOnce({
+        _id: itemId,
+        title: 'Returned Watch',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: daysAgo(1),
+      });
+
+      const finderRes = await request(app)
+        .post(`/api/items/${itemId}/dispute`)
+        .set('Cookie', [finderCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ reason: 'Finder attempt' });
+      expect(finderRes.status).toBe(403);
+
+      mockAuthUser(mockClaimant);
+      Item.findById.mockResolvedValueOnce({
+        _id: itemId,
+        title: 'Returned Watch',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: daysAgo(1),
+      });
+      Claim.findOne.mockResolvedValueOnce({
+        _id: 'c2',
+        itemId,
+        status: 'approved',
+        claimant: claimantId,
+      });
+
+      const claimantRes = await request(app)
+        .post(`/api/items/${itemId}/dispute`)
+        .set('Cookie', [claimantCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ reason: 'Claimant attempt' });
+      expect(claimantRes.status).toBe(400);
+    });
+
+    it('GET /api/items/:id returns canDispute according to eligibility and hides handoverDate', async () => {
+      const makeReturnedItem = (handoverDate) => ({
+        _id: itemId,
+        title: 'Returned Keys',
+        description: 'Keychain',
+        category: 'Keys',
+        type: 'found',
+        location: 'Library',
+        date_occurred: new Date(),
+        status: 'resolved',
+        is_resolved: true,
+        custodyStatus: 'returned',
+        isDisputed: false,
+        postedBy: finderId,
+        handoverDate,
+        toObject() { return { ...this }; },
+      });
+
+      // Unauthenticated -> canDispute false, no handoverDate
+      Item.findById.mockResolvedValueOnce(makeReturnedItem(daysAgo(2)));
+      const anonRes = await request(app).get(`/api/items/${itemId}`);
+      expect(anonRes.status).toBe(200);
+      expect(anonRes.body.canDispute).toBe(false);
+      expect(anonRes.body.handoverDate).toBeUndefined();
+
+      // Eligible user within 7 days -> canDispute true, no handoverDate
+      mockAuthUser(mockOther);
+      Item.findById.mockResolvedValueOnce(makeReturnedItem(daysAgo(2)));
+      Claim.findOne.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({ claimant: claimantId }),
+        }),
+      });
+      const eligibleRes = await request(app)
+        .get(`/api/items/${itemId}`)
+        .set('Cookie', [otherCookie]);
+      expect(eligibleRes.status).toBe(200);
+      expect(eligibleRes.body.canDispute).toBe(true);
+      expect(eligibleRes.body.handoverDate).toBeUndefined();
+
+      // Expired window -> canDispute false
+      mockAuthUser(mockOther);
+      Item.findById.mockResolvedValueOnce(makeReturnedItem(daysAgo(10)));
+      const expiredRes = await request(app)
+        .get(`/api/items/${itemId}`)
+        .set('Cookie', [otherCookie]);
+      expect(expiredRes.status).toBe(200);
+      expect(expiredRes.body.canDispute).toBe(false);
+    });
+
+    it('GET /api/claims/recently-returned uses 7-day handoverDate, sets canDispute, omits handoverDate', async () => {
+      mockAuthUser(mockOther);
+      const recentClaim = {
+        _id: 'c-recent',
+        status: 'approved',
+        claimant: { _id: claimantId, name: 'Claimant User' },
+        itemId: {
+          _id: itemId,
+          title: 'Recent Item',
+          custodyStatus: 'returned',
+          isDisputed: false,
+          postedBy: finderId,
+          handoverDate: daysAgo(5),
+        },
+      };
+      const oldClaim = {
+        _id: 'c-old',
+        status: 'approved',
+        claimant: { _id: claimantId, name: 'Claimant User' },
+        itemId: {
+          _id: '507f1f77bcf86cd799439149',
+          title: 'Old Item',
+          custodyStatus: 'returned',
+          isDisputed: false,
+          postedBy: finderId,
+          handoverDate: daysAgo(9),
+        },
+      };
+      const queryChain = {
+        populate: jest.fn().mockReturnThis(),
+        sort: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue([recentClaim, oldClaim]),
+      };
+      Claim.find.mockReturnValueOnce(queryChain);
+
+      const res = await request(app)
+        .get('/api/claims/recently-returned')
+        .set('Cookie', [otherCookie]);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveLength(1);
+      expect(res.body[0]._id).toBe('c-recent');
+      expect(res.body[0].canDispute).toBe(true);
+      expect(res.body[0].itemId.handoverDate).toBeUndefined();
+    });
+  });
 });
 
