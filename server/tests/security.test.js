@@ -2505,5 +2505,91 @@ describe('Security & Access Control Integration Tests', () => {
       expect(claimDoc.save).toHaveBeenCalled();
     });
   });
+
+  describe('Test Suite 20: T19 Admin Cannot Hand Over', () => {
+    const itemId = '507f1f77bcf86cd799439131';
+    const facultyId = '507f1f77bcf86cd799439132';
+    const mockFacultyUser = {
+      _id: facultyId,
+      name: 'Dr. Faculty',
+      email: 'faculty6@campus.edu',
+      role: 'faculty',
+      department: 'CSE Department',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let facultyCookie;
+    let adminPanelCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      const facultyToken = jwt.sign(
+        { id: facultyId, userId: facultyId, role: 'faculty', tokenVersion: 0 },
+        secret,
+        { expiresIn: '1h' }
+      );
+      facultyCookie = `token=${facultyToken}; csrfToken=${csrfToken}`;
+      const adminPanelToken = jwt.sign(
+        { email: 'admin@campus.edu', role: 'admin', isAdmin: true },
+        secret,
+        { expiresIn: '1h' }
+      );
+      adminPanelCookie = `token=${adminPanelToken}; csrfToken=${csrfToken}`;
+    });
+
+    it('should return 404 on removed admin panel item handover route', async () => {
+      const response = await request(app)
+        .patch(`/api/admin/items/${itemId}/handover`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(404);
+    });
+
+    it('should reject admin role on PATCH /api/items/:id/handover with 403', async () => {
+      const response = await request(app)
+        .patch(`/api/items/${itemId}/handover`)
+        .set('Cookie', [adminCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(403);
+    });
+
+    it('should reject admin role on POST /api/items/:id/handover with 403', async () => {
+      const response = await request(app)
+        .post(`/api/items/${itemId}/handover`)
+        .set('Cookie', [adminCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(403);
+    });
+
+    it('should allow faculty on PATCH /api/items/:id/handover', async () => {
+      const p = Promise.resolve(mockFacultyUser);
+      p.select = jest.fn().mockResolvedValue(mockFacultyUser);
+      User.findById.mockReturnValueOnce(p);
+
+      const itemDoc = {
+        _id: itemId,
+        title: 'Found Umbrella',
+        custodyStatus: 'department_received',
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Item.findById.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue(itemDoc),
+      });
+
+      const response = await request(app)
+        .patch(`/api/items/${itemId}/handover`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ verificationNotes: 'ID checked' });
+
+      expect(response.status).toBe(200);
+      expect(itemDoc.custodyStatus).toBe('returned');
+      expect(itemDoc.save).toHaveBeenCalled();
+    });
+  });
 });
 

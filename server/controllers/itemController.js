@@ -923,6 +923,10 @@ const disputeItemHandover = async (req, res) => {
 };
 
 const handoverItem = async (req, res) => {
+  if (!req.user || req.user.role !== 'faculty') {
+    return res.status(403).json({ message: 'Access denied. Faculty role required.' });
+  }
+
   const { id } = req.params;
   const { challengerId, recipientId, verificationMethod, verificationNotes } = req.body || {};
 

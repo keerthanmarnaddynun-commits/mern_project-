@@ -96,9 +96,7 @@ export default function ItemDetails() {
   const [handoverVerificationMethod, setHandoverVerificationMethod] = useState('Physical ID / University ID Verification');
   const [handoverSuccessMsg, setHandoverSuccessMsg] = useState('');
 
-  const isAdminOrFaculty = Boolean(
-    user?.role === 'faculty' || user?.role === 'admin'
-  );
+  const isFaculty = Boolean(user?.role === 'faculty');
 
   const handleConfirmHandover = async () => {
     if (!item) return;
@@ -700,7 +698,7 @@ export default function ItemDetails() {
                         <p><span className="font-semibold">Email:</span> {targetItem.dispute.challengerId.email}</p>
                       </div>
                     )}
-                    {isAdminOrFaculty && (
+                    {isFaculty && (
                       <div className="pt-2">
                         <button
                           type="button"

@@ -87,18 +87,6 @@ export const adminApi = {
     return data;
   },
 
-  async handoverItem(itemId: string, payload?: { challengerId?: string; recipientId?: string; verificationMethod?: string; verificationNotes?: string }) {
-    const response = await fetch(`${API_URL}/items/${itemId}/handover`, {
-      method: 'PATCH',
-      headers: this.getHeaders(),
-      credentials: 'include',
-      body: JSON.stringify(payload || {}),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.message || 'Failed to handover item');
-    return data;
-  },
-
   async getActivity() {
     const response = await fetch(`${API_URL}/activity`, {
       headers: this.getHeaders(),
