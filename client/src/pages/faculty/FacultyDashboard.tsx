@@ -23,14 +23,17 @@ import Navbar from '../../components/Navbar';
 import { useAuth } from '../../context/AuthContext';
 import { 
   fetchAwaitingReceipt, 
+  fetchReadyForPickupDisputes,
   confirmItemReceipt, 
   denyItemReceipt,
   getDepartmentClaims, 
   getAwaitingPickupClaims,
   markClaimHandedOver,
+  handoverItem,
   approveClaim,
   rejectClaim
 } from '../../services/api';
+import type { ReadyForPickupDisputeItem } from '../../services/api';
 import type { Item } from '../../types';
 
 interface DepartmentClaim {
@@ -64,6 +67,7 @@ export default function FacultyDashboard() {
   const [items, setItems] = useState<Item[]>([]);
   const [claims, setClaims] = useState<DepartmentClaim[]>([]);
   const [pickupClaims, setPickupClaims] = useState<DepartmentClaim[]>([]);
+  const [disputePickups, setDisputePickups] = useState<ReadyForPickupDisputeItem[]>([]);
   const [activeTab, setActiveTab] = useState<'receipts' | 'claims' | 'pickup'>('receipts');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -154,14 +158,16 @@ export default function FacultyDashboard() {
     setLoading(true);
     setError('');
     try {
-      const [itemsData, claimsData, pickupData] = await Promise.all([
+      const [itemsData, claimsData, pickupData, disputePickupData] = await Promise.all([
         fetchAwaitingReceipt(),
         getDepartmentClaims(),
-        getAwaitingPickupClaims()
+        getAwaitingPickupClaims(),
+        fetchReadyForPickupDisputes()
       ]);
       setItems(itemsData);
       setClaims(claimsData);
       setPickupClaims(pickupData);
+      setDisputePickups(disputePickupData);
     } catch {
       setError('Failed to load department dashboard data.');
     } finally {
@@ -301,6 +307,37 @@ export default function FacultyDashboard() {
     } finally {
       setActionLoading(null);
     }
+  };
+
+  const executeDisputeHandover = async (itemId: string) => {
+    setActionLoading(`dispute-handover-${itemId}`);
+    setSuccessMessage(null);
+    setError('');
+    try {
+      await handoverItem(itemId);
+      setSuccessMessage('Recovered item marked as handed over successfully.');
+      setToast({ message: 'Recovered item marked as handed over successfully.', type: 'success' });
+      await loadAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(msg || 'Failed to mark recovered item as handed over. Please try again.');
+      setToast({ message: msg || 'Failed to mark recovered item as handed over.', type: 'error' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const promptDisputeHandover = (disputeItem: ReadyForPickupDisputeItem) => {
+    openConfirmModal(
+      {
+        title: 'Mark as handed over',
+        message: `Has recovered item "${disputeItem.title}" been physically handed over to ${disputeItem.challenger?.name || 'the challenger'}?`,
+        confirmText: 'Mark as handed over',
+        confirmVariant: 'success',
+        actionType: 'general',
+      },
+      () => executeDisputeHandover(disputeItem._id)
+    );
   };
 
   const promptMarkHandedOver = (claim: DepartmentClaim) => {
@@ -485,7 +522,7 @@ export default function FacultyDashboard() {
                   : 'bg-gray-100 text-gray-600'
               }`}
             >
-              {pickupClaims.length}
+              {pickupClaims.length + disputePickups.length}
             </span>
           </button>
         </div>
@@ -843,18 +880,53 @@ export default function FacultyDashboard() {
               <div className="flex items-center justify-center py-24">
                 <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
               </div>
-            ) : pickupClaims.length === 0 ? (
+            ) : pickupClaims.length === 0 && disputePickups.length === 0 ? (
               <div className="bg-white rounded-2xl border border-gray-100 p-12 text-center shadow-sm">
                 <div className="w-12 h-12 rounded-full bg-emerald-50 flex items-center justify-center mx-auto mb-3 text-emerald-600">
                   <CheckCircle className="w-6 h-6" />
                 </div>
                 <h3 className="text-base font-bold text-gray-900 mb-1">No items awaiting collection</h3>
                 <p className="text-sm text-gray-500 max-w-md mx-auto">
-                  Approved claims ready for student pickup will appear here.
+                  Approved claims and resolved disputes ready for student pickup will appear here.
                 </p>
               </div>
             ) : (
               <div className="space-y-4">
+                {disputePickups.map((disputeItem) => (
+                  <div
+                    key={`dispute-${disputeItem._id}`}
+                    className="bg-white rounded-2xl border border-blue-200 shadow-sm p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-base font-bold text-gray-900">
+                          {disputeItem.title}
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                          Resolved Dispute
+                        </span>
+                      </div>
+                      <p className="text-sm text-gray-600">
+                        Recipient (Challenger): <span className="font-semibold">{disputeItem.challenger?.name || 'Unknown'}</span>
+                        {disputeItem.challenger?.email ? ` (${disputeItem.challenger.email})` : ''}
+                      </p>
+                      {disputeItem.updatedAt && (
+                        <p className="text-xs text-gray-500">
+                          Ready for pickup: {formatDate(disputeItem.updatedAt)}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => promptDisputeHandover(disputeItem)}
+                      disabled={actionLoading === `dispute-handover-${disputeItem._id}`}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-emerald-100 active:scale-[0.98]"
+                    >
+                      <Handshake className="w-4 h-4" />
+                      {actionLoading === `dispute-handover-${disputeItem._id}` ? 'Updating...' : 'Mark as handed over'}
+                    </button>
+                  </div>
+                ))}
                 {pickupClaims.map((claim) => (
                   <div
                     key={claim._id}

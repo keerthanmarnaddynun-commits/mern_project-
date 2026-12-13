@@ -853,13 +853,67 @@ const denyItemReceipt = async (req, res) => {
   }
 };
 
+const getReadyForPickupDisputes = async (req, res) => {
+  try {
+    const department = typeof req.user?.department === 'string' ? req.user.department.trim() : '';
+    if (!department) {
+      return res.status(200).json([]);
+    }
+
+    const items = await Item.find({
+      custodyStatus: 'ready_for_pickup',
+      isHidden: { $ne: true },
+      $or: [{ custodyDepartment: department }, { custodyLocation: department }],
+    })
+      .select(`${PUBLIC_ITEM_FIELDS} custodyLocation custodyDepartment updatedAt`)
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    if (items.length === 0) {
+      return res.status(200).json([]);
+    }
+
+    const results = [];
+    for (const item of items) {
+      const dispute = await Dispute.findOne({
+        itemId: item._id,
+        status: { $in: ['resolved', 'ready_for_pickup'] },
+      })
+        .select('_id challengerId status updatedAt')
+        .populate('challengerId', 'name email')
+        .sort({ updatedAt: -1 })
+        .lean();
+
+      if (dispute && dispute.challengerId) {
+        results.push({
+          _id: item._id,
+          title: item.title,
+          category: item.category,
+          location: item.location,
+          custodyStatus: item.custodyStatus,
+          custodyDepartment: item.custodyDepartment,
+          custodyLocation: item.custodyLocation,
+          updatedAt: item.updatedAt,
+          disputeId: dispute._id,
+          challenger: dispute.challengerId,
+        });
+      }
+    }
+
+    return res.status(200).json(results);
+  } catch (error) {
+    console.error('getReadyForPickupDisputes error:', error);
+    return res.status(500).json({ message: 'Server error' });
+  }
+};
+
 const handoverItem = async (req, res) => {
   if (!req.user || req.user.role !== 'faculty') {
     return res.status(403).json({ message: 'Access denied. Faculty role required.' });
   }
 
   const { id } = req.params;
-  const { challengerId, recipientId, verificationMethod, verificationNotes } = req.body || {};
+  const { verificationMethod, verificationNotes } = req.body || {};
 
   if (!id || !mongoose.Types.ObjectId.isValid(id)) {
     return res.status(400).json({ message: 'Valid item ID is required' });
@@ -875,124 +929,85 @@ const handoverItem = async (req, res) => {
       return res.status(404).json({ message: 'Item not found' });
     }
 
-    const actorName = req.user?.name || req.admin?.email || 'Administrator';
-    const actorEmail = req.user?.email || req.admin?.email || 'admin@system.local';
+    const facultyDept = typeof req.user.department === 'string' ? req.user.department.trim() : '';
+    const itemDept = (item.custodyDepartment || item.custodyLocation || '').trim();
+    if (!facultyDept || facultyDept !== itemDept) {
+      await session.abortTransaction();
+      return res.status(403).json({ message: 'Not authorized to hand over items for this department.' });
+    }
 
-    if (item.custodyStatus === 'ready_for_pickup') {
-      // 1. Database Cleanup: Query Dispute for the resolved dispute linked to this itemId
-      const dispute = await Dispute.findOne({
-        itemId: item._id,
-        status: { $in: ['resolved', 'ready_for_pickup'] },
-      }).sort({ updatedAt: -1 }).session(session);
-
-      const finalChallengerId = challengerId || recipientId || dispute?.challengerId;
-      const originalOwnerId = dispute?.currentOwnerId;
-
-      // 2. Find original incorrect claim and revoke it
-      let incorrectClaim = null;
-      if (originalOwnerId) {
-        incorrectClaim = await Claim.findOne({
-          itemId: item._id,
-          claimant: originalOwnerId,
-        }).session(session);
-      }
-      if (!incorrectClaim) {
-        incorrectClaim = await Claim.findOne({
-          itemId: item._id,
-          status: 'approved',
-        }).session(session);
-      }
-
-      if (incorrectClaim) {
-        incorrectClaim.status = 'revoked';
-        incorrectClaim.reason = 'Claim revoked following dispute resolution and handover to rightful owner.';
-        await incorrectClaim.save({ session });
-      }
-
-      // 3. Find challenger's claim and approve it
-      let challengerClaim = null;
-      if (finalChallengerId) {
-        challengerClaim = await Claim.findOne({
-          itemId: item._id,
-          claimant: finalChallengerId,
-        }).session(session);
-      }
-
-      if (challengerClaim) {
-        challengerClaim.status = 'approved';
-        if (verificationMethod) {
-          challengerClaim.verificationMethod = verificationMethod.toString().trim();
-        }
-        if (verificationNotes) {
-          challengerClaim.verificationNotes = verificationNotes.toString().trim();
-        }
-        await challengerClaim.save({ session });
-
-        if (challengerClaim.lostItemId) {
-          await Item.findByIdAndUpdate(challengerClaim.lostItemId, {
-            status: 'resolved',
-            is_resolved: true,
-          }, { session });
-        }
-      }
-
-      // 4. Set item custodyStatus = 'returned'
-      item.custodyStatus = 'returned';
-      item.status = 'resolved';
-      item.is_resolved = true;
-      item.handoverDate = new Date();
-      if (verificationNotes) {
-        item.handoverNotes = verificationNotes.toString().trim();
-      }
-      await item.save({ session });
-
-      // 5. Log Activity using session
-      await Activity.create([
-        {
-          type: 'handover_completed',
-          message: `Final handover completed for item "${item.title}". Handed over to rightful owner after dispute resolution.`,
-          actorName,
-          actorEmail,
-          itemTitle: item.title,
-          itemId: item._id,
-          claimId: challengerClaim?._id || null,
-          userId: finalChallengerId || null,
-          metadata: {
-            disputeId: dispute?._id || null,
-            challengerId: finalChallengerId || null,
-            revokedClaimOwnerId: originalOwnerId || null,
-            custodyStatus: 'returned',
-            verificationMethod: verificationMethod || null,
-            verificationNotes: verificationNotes || null,
-          },
-        }
-      ], { session, ordered: true });
-
-      // 6. Notification for challenger using session
-      if (finalChallengerId) {
-        await Notification.create([
-          {
-            userId: finalChallengerId,
-            message: `Your recovered item "${item.title}" has been successfully handed over to you.`,
-            type: 'handover_completed',
-            priority: 'high',
-            itemId: item._id,
-            itemTitle: item.title,
-          }
-        ], { session, ordered: true });
-      }
-
-      await session.commitTransaction();
-
-      return res.status(200).json({
-        message: 'Recovered item successfully handed over to rightful owner.',
-        item,
-        approvedClaim: challengerClaim,
-        revokedClaim: incorrectClaim,
+    if (item.custodyStatus !== 'ready_for_pickup') {
+      await session.abortTransaction();
+      return res.status(409).json({
+        message: 'Handover is only allowed for items ready for pickup after a resolved dispute.',
       });
     }
 
-    // Standard handover logic for items that are just pending and have never been disputed
+    const actorName = req.user?.name || 'Faculty';
+    const actorEmail = req.user?.email || '';
+
+    // 1. Query Dispute for the resolved dispute linked to this itemId
+    const dispute = await Dispute.findOne({
+      itemId: item._id,
+      status: { $in: ['resolved', 'ready_for_pickup'] },
+    }).sort({ updatedAt: -1 }).session(session);
+
+    if (!dispute || !dispute.challengerId) {
+      await session.abortTransaction();
+      return res.status(409).json({
+        message: 'A resolved dispute is required to complete this handover.',
+      });
+    }
+
+    const finalChallengerId = dispute.challengerId;
+    const originalOwnerId = dispute.currentOwnerId;
+
+    // 2. Find original incorrect claim and revoke it
+    let incorrectClaim = null;
+    if (originalOwnerId) {
+      incorrectClaim = await Claim.findOne({
+        itemId: item._id,
+        claimant: originalOwnerId,
+      }).session(session);
+    }
+    if (!incorrectClaim) {
+      incorrectClaim = await Claim.findOne({
+        itemId: item._id,
+        status: 'approved',
+      }).session(session);
+    }
+
+    if (incorrectClaim) {
+      incorrectClaim.status = 'revoked';
+      incorrectClaim.reason = 'Claim revoked following dispute resolution and handover to rightful owner.';
+      await incorrectClaim.save({ session });
+    }
+
+    // 3. Find challenger's claim and approve it
+    const challengerClaim = await Claim.findOne({
+      itemId: item._id,
+      claimant: finalChallengerId,
+    }).session(session);
+
+    if (challengerClaim) {
+      challengerClaim.status = 'approved';
+      if (verificationMethod) {
+        challengerClaim.verificationMethod = verificationMethod.toString().trim();
+      }
+      if (verificationNotes) {
+        challengerClaim.verificationNotes = verificationNotes.toString().trim();
+      }
+      await challengerClaim.save({ session });
+
+      if (challengerClaim.lostItemId) {
+        await Item.findByIdAndUpdate(challengerClaim.lostItemId, {
+          status: 'resolved',
+          is_resolved: true,
+        }, { session });
+      }
+    }
+
+    // 4. Set item custodyStatus = 'returned'
     item.custodyStatus = 'returned';
     item.status = 'resolved';
     item.is_resolved = true;
@@ -1002,15 +1017,37 @@ const handoverItem = async (req, res) => {
     }
     await item.save({ session });
 
+    // 5. Log Activity using session
     await Activity.create([
       {
         type: 'handover_completed',
-        message: `Handover completed for item "${item.title}".`,
+        message: `Final handover completed for item "${item.title}". Handed over to rightful owner after dispute resolution.`,
         actorName,
         actorEmail,
         itemTitle: item.title,
         itemId: item._id,
-        userId: req.user?._id || null,
+        claimId: challengerClaim?._id || null,
+        userId: finalChallengerId,
+        metadata: {
+          disputeId: dispute._id,
+          challengerId: finalChallengerId,
+          revokedClaimOwnerId: originalOwnerId || null,
+          custodyStatus: 'returned',
+          verificationMethod: verificationMethod || null,
+          verificationNotes: verificationNotes || null,
+        },
+      }
+    ], { session, ordered: true });
+
+    // 6. Notification for challenger using session
+    await Notification.create([
+      {
+        userId: finalChallengerId,
+        message: `Your recovered item "${item.title}" has been successfully handed over to you.`,
+        type: 'handover_completed',
+        priority: 'high',
+        itemId: item._id,
+        itemTitle: item.title,
       }
     ], { session, ordered: true });
 
@@ -1025,12 +1062,14 @@ const handoverItem = async (req, res) => {
       statusCode: 200,
       targetType: 'Item',
       targetId: item._id,
-      metadata: { title: item.title, id: item._id },
+      metadata: { title: item.title, id: item._id, disputeId: dispute._id },
     });
 
     return res.status(200).json({
-      message: 'Item handover completed successfully.',
+      message: 'Recovered item successfully handed over to rightful owner.',
       item,
+      approvedClaim: challengerClaim,
+      revokedClaim: incorrectClaim,
     });
   } catch (error) {
     await session.abortTransaction();
@@ -1045,6 +1084,7 @@ module.exports = {
   getItems,
   getMyReports,
   getAwaitingReceipt,
+  getReadyForPickupDisputes,
   getItemById,
   getSimilarItems,
   createItem,
