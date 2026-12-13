@@ -463,7 +463,7 @@ export default function MyReports() {
                             {claim.status === 'pending' && "Admin will review and verify this claim. You do not need to take any action."}
                             {claim.status === 'approved' && (
                               claim.itemId?.custodyStatus === 'awaiting_pickup'
-                                ? `Approved, ready for collection${claim.itemId?.custodyDepartment || claim.itemId?.custodyLocation ? ` at ${claim.itemId.custodyDepartment || claim.itemId.custodyLocation}` : ''}.`
+                                ? `Approved, ready for collection${claim.collectFrom ? ` at ${claim.collectFrom}` : ''}.`
                                 : "This claim was approved."
                             )}
                             {claim.status === 'rejected' && "This claim was rejected."}

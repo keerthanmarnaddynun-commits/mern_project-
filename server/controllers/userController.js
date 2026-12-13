@@ -358,7 +358,23 @@ const deleteProfile = async (req, res) => {
           }
         }
 
-        // 2. Cascade delete claims made by the user
+        // 2. Release any found items awaiting pickup for this user's approved claims
+        const approvedClaimsQuery = Claim.find({ claimant: userId, status: 'approved' });
+        const approvedClaims = (approvedClaimsQuery && typeof approvedClaimsQuery.session === 'function'
+          ? await approvedClaimsQuery.session(session)
+          : await approvedClaimsQuery) || [];
+        const approvedItemIds = Array.isArray(approvedClaims)
+          ? approvedClaims.map((c) => c.itemId).filter(Boolean)
+          : [];
+        if (approvedItemIds.length > 0) {
+          await Item.updateMany(
+            { _id: { $in: approvedItemIds }, type: 'found', custodyStatus: 'awaiting_pickup' },
+            { $set: { custodyStatus: 'department_received' } },
+            { session }
+          );
+        }
+
+        // 3. Cascade delete claims made by the user
         await Claim.deleteMany({ claimant: userId }, { session });
 
         // 3. Cascade delete claims associated with user's items

@@ -174,7 +174,7 @@ const getClaimStatus = async (req, res) => {
         }
       }
 
-      return res.status(200).json({
+      const responsePayload = {
         hasClaimed: true,
         claimStatus: claim.status,
         claimId: String(claim._id),
@@ -184,7 +184,13 @@ const getClaimStatus = async (req, res) => {
         rejectionReason,
         itemCustodyStatus: item.custodyStatus || null,
         reason: REASON.ALREADY,
-      });
+      };
+
+      if (claim.status === 'approved' && item.custodyStatus === 'awaiting_pickup') {
+        responsePayload.collectFrom = item.custodyDepartment || item.custodyLocation || null;
+      }
+
+      return res.status(200).json(responsePayload);
     }
 
     if (item.type !== 'found') {
@@ -372,13 +378,30 @@ const getReceivedClaims = async (req, res) => {
 const getMyClaims = async (req, res) => {
   try {
     const claims = await Claim.find({ claimant: req.user._id })
-      .populate('itemId', PUBLIC_ITEM_FIELDS)
+      .populate('itemId', `${PUBLIC_ITEM_FIELDS} custodyLocation custodyDepartment`)
       .populate('lostItemId', PUBLIC_ITEM_FIELDS)
       .sort({ createdAt: -1 })
       .limit(100)
       .lean();
 
-    res.status(200).json(claims);
+    const sanitizedClaims = claims.map((c) => {
+      const isApprovedPickup =
+        c.status === 'approved' && c.itemId?.custodyStatus === 'awaiting_pickup';
+      const collectFrom = isApprovedPickup
+        ? c.itemId.custodyDepartment || c.itemId.custodyLocation || null
+        : undefined;
+      if (c.itemId && typeof c.itemId === 'object') {
+        const { custodyLocation: _loc, custodyDepartment: _dept, ...publicItem } = c.itemId;
+        return {
+          ...c,
+          itemId: publicItem,
+          ...(collectFrom !== undefined ? { collectFrom } : {}),
+        };
+      }
+      return c;
+    });
+
+    res.status(200).json(sanitizedClaims);
   } catch (error) {
     console.error('getMyClaims error:', error);
     res.status(500).json({ message: 'Server error fetching your claims' });

@@ -52,6 +52,7 @@ export interface ClaimStatusResponse {
   canResubmit?: boolean;
   rejectionReason?: string | null;
   itemCustodyStatus?: string | null;
+  collectFrom?: string | null;
   reason: string | null;
 }
 

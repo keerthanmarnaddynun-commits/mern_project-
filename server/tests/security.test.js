@@ -2268,5 +2268,141 @@ describe('Security & Access Control Integration Tests', () => {
       expect(response.body).toHaveProperty('message', 'This item is already approved for another student.');
     });
   });
+
+  describe('Test Suite 18: T17b Collection Place and Stuck Item Fix', () => {
+    const foundItemId = '507f1f77bcf86cd799439111';
+    const claimId = '507f1f77bcf86cd799439112';
+
+    it('should return collectFrom to the approved claimant on getClaimStatus for awaiting_pickup item', async () => {
+      Item.findById.mockReturnValueOnce({
+        lean: jest.fn().mockResolvedValue({
+          _id: foundItemId,
+          type: 'found',
+          custodyStatus: 'awaiting_pickup',
+          custodyDepartment: 'CSE Department',
+          custodyLocation: 'Block A',
+        }),
+      });
+      Claim.findOne.mockReturnValueOnce({
+        lean: jest.fn().mockResolvedValue({
+          _id: claimId,
+          status: 'approved',
+          claimant: userAId,
+          itemId: foundItemId,
+        }),
+      });
+      Activity.findOne = jest.fn().mockReturnValue({
+        sort: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue(null),
+      });
+
+      const response = await request(app)
+        .get(`/api/claims/item/${foundItemId}/status`)
+        .set('Cookie', [userACookie]);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty('collectFrom', 'CSE Department');
+    });
+
+    it('should not return collectFrom to another student on getClaimStatus', async () => {
+      Item.findById.mockReturnValueOnce({
+        lean: jest.fn().mockResolvedValue({
+          _id: foundItemId,
+          type: 'found',
+          custodyStatus: 'awaiting_pickup',
+          custodyDepartment: 'CSE Department',
+          custodyLocation: 'Block A',
+        }),
+      });
+      Claim.findOne.mockReturnValueOnce({
+        lean: jest.fn().mockResolvedValue(null),
+      });
+
+      const response = await request(app)
+        .get(`/api/claims/item/${foundItemId}/status`)
+        .set('Cookie', [userBCookie]);
+
+      expect(response.status).toBe(200);
+      expect(response.body.collectFrom).toBeUndefined();
+    });
+
+    it('should include collectFrom and omit custody fields on itemId in getMyClaims', async () => {
+      Claim.find.mockReturnValueOnce({
+        populate: jest.fn().mockReturnThis(),
+        sort: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue([
+          {
+            _id: claimId,
+            status: 'approved',
+            itemId: {
+              _id: foundItemId,
+              title: 'Found Calculator',
+              custodyStatus: 'awaiting_pickup',
+              custodyDepartment: 'ECE Department',
+              custodyLocation: 'Block B',
+            },
+          },
+          {
+            _id: '507f1f77bcf86cd799439113',
+            status: 'pending',
+            itemId: {
+              _id: '507f1f77bcf86cd799439114',
+              title: 'Found Pen',
+              custodyStatus: 'department_received',
+              custodyDepartment: 'ME Department',
+              custodyLocation: 'Block C',
+            },
+          },
+        ]),
+      });
+
+      const response = await request(app)
+        .get('/api/claims/my-claims')
+        .set('Cookie', [userACookie]);
+
+      expect(response.status).toBe(200);
+      expect(response.body[0].collectFrom).toBe('ECE Department');
+      expect(response.body[0].itemId.custodyDepartment).toBeUndefined();
+      expect(response.body[0].itemId.custodyLocation).toBeUndefined();
+      expect(response.body[1].collectFrom).toBeUndefined();
+      expect(response.body[1].itemId.custodyDepartment).toBeUndefined();
+      expect(response.body[1].itemId.custodyLocation).toBeUndefined();
+    });
+
+    it('should reset awaiting_pickup items back to department_received when claimant deletes account', async () => {
+      const bcrypt = require('bcryptjs');
+      const spyCompare = jest.spyOn(bcrypt, 'compare').mockResolvedValueOnce(true);
+
+      Item.find.mockReturnValueOnce({ session: jest.fn().mockResolvedValue([]) });
+      Claim.find.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue([{ _id: claimId, itemId: foundItemId }]),
+      });
+      Item.updateMany = jest.fn().mockResolvedValue({ modifiedCount: 1 });
+      Claim.deleteMany.mockResolvedValue({ deletedCount: 1 });
+      Dispute.find.mockReturnValueOnce({ session: jest.fn().mockResolvedValue([]) });
+      Notification.deleteMany.mockResolvedValue({ deletedCount: 0 });
+      Activity.updateMany.mockResolvedValue({ modifiedCount: 0 });
+      Item.deleteMany.mockResolvedValue({ deletedCount: 0 });
+
+      const response = await request(app)
+        .delete('/api/users/me')
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ currentPassword: 'correctpassword', confirmDelete: true });
+
+      spyCompare.mockRestore();
+
+      expect(response.status).toBe(200);
+      expect(Item.updateMany).toHaveBeenCalledWith(
+        { _id: { $in: [foundItemId] }, type: 'found', custodyStatus: 'awaiting_pickup' },
+        { $set: { custodyStatus: 'department_received' } },
+        { session: mongoose.mockSessionInstance }
+      );
+      expect(Item.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        Claim.deleteMany.mock.invocationCallOrder[0]
+      );
+    });
+  });
 });
 

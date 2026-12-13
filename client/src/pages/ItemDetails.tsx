@@ -781,7 +781,7 @@ export default function ItemDetails() {
                     </span>
                     <p className="text-sm text-emerald-950 font-medium">
                       {claimStatus?.claimStatus === 'approved'
-                        ? `Your claim is approved. Please collect this item from ${targetItem.custodyDepartment || targetItem.custodyLocation || 'the department'}.`
+                        ? `Your claim is approved. Please collect this item from ${claimStatus?.collectFrom || 'the department'}.`
                         : 'This item is approved for collection and has not yet been marked as handed over.'}
                     </p>
                   </div>
@@ -899,7 +899,7 @@ export default function ItemDetails() {
                         <CheckCircle className="w-4 h-4 flex-shrink-0" />
                         {claimStatus?.claimStatus === 'approved'
                           ? (targetItem.custodyStatus === 'awaiting_pickup'
-                              ? `Approved, ready for collection. Please collect this item from ${targetItem.custodyDepartment || targetItem.custodyLocation || 'the department'}.`
+                              ? `Approved, ready for collection. Please collect this item from ${claimStatus?.collectFrom || 'the department'}.`
                               : 'Claim Approved')
                           : (claimStatus?.hasClaimed && !claimSubmitted ? 'Claim already submitted' : 'Claim Submitted')}
                       </div>
