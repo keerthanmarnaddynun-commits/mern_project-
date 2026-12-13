@@ -25,6 +25,7 @@ const REASON = {
   OWNER: 'You cannot claim your own listing.',
   NO_MATCH: NO_MATCHING_LOST_MSG,
   ALREADY: 'Claim already submitted',
+  AWAITING_PICKUP: 'This item is already approved for another student.',
 };
 
 const createClaim = async (req, res) => {
@@ -38,6 +39,10 @@ const createClaim = async (req, res) => {
     const item = await Item.findById(itemId);
     if (!item) {
       return res.status(404).json({ message: 'Item not found' });
+    }
+
+    if (item.custodyStatus === 'awaiting_pickup') {
+      return res.status(409).json({ message: 'This item is already approved for another student.' });
     }
 
     if (item.custodyStatus !== 'department_received') {
@@ -156,7 +161,8 @@ const getClaimStatus = async (req, res) => {
         claim.status === 'rejected' &&
         (claim.retryCount || 0) < 1 &&
         !claim.isPermanentlyRejected &&
-        item.custodyStatus !== 'returned';
+        item.custodyStatus !== 'returned' &&
+        item.custodyStatus !== 'awaiting_pickup';
 
       let rejectionReason = claim.reason || claim.reasonText || null;
       if (!rejectionReason) {
@@ -187,6 +193,10 @@ const getClaimStatus = async (req, res) => {
 
     if (item.status === 'resolved' || item.is_resolved === true) {
       return res.status(200).json({ ...base, reason: REASON.RESOLVED });
+    }
+
+    if (item.custodyStatus === 'awaiting_pickup') {
+      return res.status(200).json({ ...base, reason: REASON.AWAITING_PICKUP });
     }
 
     if (item.postedBy.toString() === req.user._id.toString()) {
@@ -233,6 +243,9 @@ const createManualClaim = async (req, res) => {
     const item = await Item.findById(itemId);
     if (!item) {
       return res.status(404).json({ message: 'Found item not found' });
+    }
+    if (item.custodyStatus === 'awaiting_pickup') {
+      return res.status(409).json({ message: 'This item is already approved for another student.' });
     }
     if (item.custodyStatus !== 'department_received') {
       return res.status(400).json({ message: 'Cannot claim an item before it is physically received by the department.' });
@@ -545,21 +558,10 @@ const approveClaim = async (req, res) => {
     claim.verificationNotes = verificationNotes.toString().trim();
     await claim.save({ session });
 
-    // Update Found Item: status resolved, is_resolved true, custodyStatus returned, handoverDate now
+    // Mark Found Item as awaiting_pickup (item is not returned until physical handover)
     await Item.findByIdAndUpdate(claim.itemId._id, {
-      status: 'resolved',
-      is_resolved: true,
-      custodyStatus: 'returned',
-      handoverDate: new Date(),
+      custodyStatus: 'awaiting_pickup',
     }, { session });
-
-    // Update Linked Lost Item (if it exists): status resolved, is_resolved true
-    if (claim.lostItemId) {
-      await Item.findByIdAndUpdate(claim.lostItemId._id, {
-        status: 'resolved',
-        is_resolved: true,
-      }, { session });
-    }
 
     // Reject all other pending claims for this exact itemId
     const otherClaims = await Claim.updateMany(
@@ -574,27 +576,8 @@ const approveClaim = async (req, res) => {
       { session }
     );
 
-    // Create Activity log entries recording department handover with audit trail
+    // Create Activity log entries (item_resolved is deferred until mark-handed-over)
     const activitiesToLog = [
-      {
-        type: 'item_resolved',
-        message: `Department (${req.user.department || 'Faculty'}) handed over item "${claim.itemId.title}" to ${claim.claimant?.name || 'claimant'}. Verification: ${claim.verificationMethod}. Notes: "${claim.verificationNotes}".`,
-        actorName: req.user.name,
-        actorEmail: req.user.email,
-        itemTitle: claim.itemId.title,
-        relatedItemTitle: claim.lostItemId ? claim.lostItemId.title : null,
-        claimId: claim._id,
-        itemId: claim.itemId._id,
-        userId: req.user._id,
-        metadata: {
-          category: claim.itemId.category || null,
-          keyword: extractKeyword(claim.itemId.title),
-          department: req.user.department || null,
-          role: req.user.role,
-          verificationMethod: claim.verificationMethod,
-          verificationNotes: claim.verificationNotes,
-        },
-      },
       {
         type: 'claim_approved',
         message: `Faculty member (${req.user.name}) approved claim for "${claim.itemId.title}". Verification: ${claim.verificationMethod}.`,
@@ -639,7 +622,7 @@ const approveClaim = async (req, res) => {
     });
 
     return res.status(200).json({
-      message: 'Claim approved and item custody marked as returned successfully',
+      message: 'Claim approved. The item is ready for collection.',
       approvedClaim: claim,
       autoRejectedCount: otherClaims.modifiedCount || 0,
     });
@@ -746,11 +729,180 @@ const getRecentlyReturned = async (req, res) => {
       .limit(100)
       .lean();
 
-    return res.status(200).json(claims);
+    const returnedClaims = claims.filter(
+      (claim) => claim.itemId && claim.itemId.custodyStatus === 'returned'
+    );
+
+    return res.status(200).json(returnedClaims);
   } catch (error) {
     console.error('getRecentlyReturned error:', error);
     return res.status(500).json({ message: 'Server error fetching recently returned claims' });
   }
+};
+
+const getAwaitingPickupClaims = async (req, res) => {
+  try {
+    if (!req.user || req.user.role !== 'faculty') {
+      return res.status(403).json({ message: 'Access denied. Faculty role required.' });
+    }
+    const department = typeof req.user.department === 'string' ? req.user.department : '';
+    if (!department.trim()) {
+      return res.status(200).json([]);
+    }
+
+    const claims = await Claim.find({ status: 'approved', department })
+      .populate('claimant', STAFF_USER_FIELDS)
+      .populate({
+        path: 'itemId',
+        select: PUBLIC_ITEM_FIELDS,
+        populate: { path: 'postedBy', select: STAFF_USER_FIELDS },
+      })
+      .populate({
+        path: 'lostItemId',
+        select: PUBLIC_ITEM_FIELDS,
+        populate: { path: 'postedBy', select: STAFF_USER_FIELDS },
+      })
+      .sort({ createdAt: 1 })
+      .limit(100)
+      .lean();
+
+    const awaitingClaims = claims.filter(
+      (claim) => claim.itemId && claim.itemId.custodyStatus === 'awaiting_pickup'
+    );
+
+    return res.status(200).json(awaitingClaims);
+  } catch (error) {
+    console.error('getAwaitingPickupClaims error:', error);
+    return res.status(500).json({ message: 'Server error fetching awaiting pickup claims' });
+  }
+};
+
+const performMarkClaimHandedOver = async (res, {
+  claimId,
+  actorName,
+  actorEmail,
+  actorUserId = null,
+  actorRole = null,
+  requireDepartment = false,
+  department = null,
+}) => {
+  if (!claimId || !mongoose.Types.ObjectId.isValid(claimId)) {
+    return res.status(400).json({ message: 'Invalid claim ID' });
+  }
+
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const claim = await Claim.findById(claimId)
+      .populate('claimant', STAFF_USER_FIELDS)
+      .populate('itemId')
+      .populate('lostItemId')
+      .session(session);
+
+    if (!claim) {
+      await session.abortTransaction();
+      return res.status(404).json({ message: 'Claim not found' });
+    }
+
+    if (claim.status !== 'approved') {
+      await session.abortTransaction();
+      return res.status(409).json({ message: 'Only an approved claim can be marked as handed over.' });
+    }
+
+    if (requireDepartment && (!department || claim.department !== department)) {
+      await session.abortTransaction();
+      return res.status(403).json({ message: 'Not authorized to hand over claims for this department.' });
+    }
+
+    if (!claim.itemId || claim.itemId.custodyStatus !== 'awaiting_pickup') {
+      await session.abortTransaction();
+      return res.status(409).json({ message: 'This item is not awaiting pickup.' });
+    }
+
+    const now = new Date();
+
+    await Item.findByIdAndUpdate(
+      claim.itemId._id,
+      {
+        status: 'resolved',
+        is_resolved: true,
+        custodyStatus: 'returned',
+        handoverDate: now,
+      },
+      { session }
+    );
+
+    if (claim.lostItemId) {
+      await Item.findByIdAndUpdate(
+        claim.lostItemId._id || claim.lostItemId,
+        {
+          status: 'resolved',
+          is_resolved: true,
+        },
+        { session }
+      );
+    }
+
+    await Claim.findByIdAndUpdate(
+      claim._id,
+      { $set: { updatedAt: now } },
+      { session }
+    );
+
+    await Activity.create(
+      [
+        {
+          type: 'item_resolved',
+          message: `${actorName === 'Admin' ? 'Admin' : `Department (${department || 'Faculty'})`} handed over item "${claim.itemId.title}" to ${claim.claimant?.name || 'claimant'}.${claim.verificationMethod ? ` Verification: ${claim.verificationMethod}.` : ''}${claim.verificationNotes ? ` Notes: "${claim.verificationNotes}".` : ''}`,
+          actorName,
+          actorEmail,
+          itemTitle: claim.itemId.title,
+          relatedItemTitle: claim.lostItemId ? claim.lostItemId.title : null,
+          claimId: claim._id,
+          itemId: claim.itemId._id,
+          userId: actorUserId,
+          metadata: {
+            category: claim.itemId.category || null,
+            keyword: extractKeyword(claim.itemId.title),
+            department: department || claim.department || null,
+            role: actorRole,
+            verificationMethod: claim.verificationMethod || null,
+            verificationNotes: claim.verificationNotes || null,
+          },
+        },
+      ],
+      { session, ordered: true }
+    );
+
+    await session.commitTransaction();
+
+    return res.status(200).json({
+      message: 'Item marked as handed over successfully.',
+      claim,
+    });
+  } catch (error) {
+    await session.abortTransaction();
+    console.error('performMarkClaimHandedOver error:', error);
+    return res.status(500).json({ message: 'Server error marking item as handed over' });
+  } finally {
+    session.endSession();
+  }
+};
+
+const markClaimHandedOver = async (req, res) => {
+  if (!req.user || req.user.role !== 'faculty') {
+    return res.status(403).json({ message: 'Access denied. Faculty role required.' });
+  }
+  return performMarkClaimHandedOver(res, {
+    claimId: req.params.id,
+    actorName: req.user.name,
+    actorEmail: req.user.email,
+    actorUserId: req.user._id,
+    actorRole: req.user.role,
+    requireDepartment: true,
+    department: req.user.department || null,
+  });
 };
 
 const resubmitClaim = async (req, res) => {
@@ -776,6 +928,10 @@ const resubmitClaim = async (req, res) => {
 
     if (claim.isPermanentlyRejected || (claim.retryCount || 0) >= 1) {
       return res.status(403).json({ message: 'Claim cannot be resubmitted.' });
+    }
+
+    if (claim.itemId?.custodyStatus === 'awaiting_pickup') {
+      return res.status(409).json({ message: 'This item is already approved for another student.' });
     }
 
     if (claim.itemId?.custodyStatus === 'returned') {
@@ -947,6 +1103,9 @@ module.exports = {
   facultyApproveClaim,
   rejectClaim,
   getRecentlyReturned,
+  getAwaitingPickupClaims,
+  markClaimHandedOver,
+  performMarkClaimHandedOver,
   resubmitClaim,
   updateClaim,
   deleteClaim,

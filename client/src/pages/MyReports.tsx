@@ -295,11 +295,13 @@ export default function MyReports() {
                               Custody:{' '}
                               {item.custodyStatus === 'department_received'
                                 ? item.custodyLocation || item.custodyDepartment || 'Department received'
-                                : item.custodyStatus === 'returned'
-                                  ? 'Returned to owner'
-                                  : item.custodyStatus === 'rejected'
-                                    ? 'Handover Denied'
-                                    : 'Not handed over'}
+                                : item.custodyStatus === 'awaiting_pickup'
+                                  ? 'Approved, ready for collection'
+                                  : item.custodyStatus === 'returned'
+                                    ? 'Returned to owner'
+                                    : item.custodyStatus === 'rejected'
+                                      ? 'Handover Denied'
+                                      : 'Not handed over'}
                             </span>
                           </div>
                         )}
@@ -459,8 +461,12 @@ export default function MyReports() {
                           )}
                           <p className="text-xs text-gray-600 leading-relaxed font-medium">
                             {claim.status === 'pending' && "Admin will review and verify this claim. You do not need to take any action."}
-                            {claim.status === 'approved' && "This claim was approved by admin."}
-                            {claim.status === 'rejected' && "This claim was rejected by admin."}
+                            {claim.status === 'approved' && (
+                              claim.itemId?.custodyStatus === 'awaiting_pickup'
+                                ? `Approved, ready for collection${claim.itemId?.custodyDepartment || claim.itemId?.custodyLocation ? ` at ${claim.itemId.custodyDepartment || claim.itemId.custodyLocation}` : ''}.`
+                                : "This claim was approved."
+                            )}
+                            {claim.status === 'rejected' && "This claim was rejected."}
                           </p>
                         </div>
                       </div>

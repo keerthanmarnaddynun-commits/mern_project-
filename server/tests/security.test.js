@@ -2017,5 +2017,256 @@ describe('Security & Access Control Integration Tests', () => {
       );
     });
   });
+
+  describe('Test Suite 17: T17 Two-Step Return', () => {
+    const claimId = '507f1f77bcf86cd799439101';
+    const foundItemId = '507f1f77bcf86cd799439102';
+    const lostItemId = '507f1f77bcf86cd799439103';
+    const facultyId = '507f1f77bcf86cd799439104';
+    const mockFacultyUser = {
+      _id: facultyId,
+      name: 'Dr. Faculty',
+      email: 'faculty4@campus.edu',
+      role: 'faculty',
+      department: 'CSE Department',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let facultyCookie;
+    let adminPanelCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      const facultyToken = jwt.sign(
+        { id: facultyId, userId: facultyId, role: 'faculty', tokenVersion: 0 },
+        secret,
+        { expiresIn: '1h' }
+      );
+      facultyCookie = `token=${facultyToken}; csrfToken=${csrfToken}`;
+      const adminPanelToken = jwt.sign(
+        { email: 'admin@campus.edu', role: 'admin', isAdmin: true },
+        secret,
+        { expiresIn: '1h' }
+      );
+      adminPanelCookie = `token=${adminPanelToken}; csrfToken=${csrfToken}`;
+    });
+
+    const mockFacultyLookup = () => {
+      const p = Promise.resolve(mockFacultyUser);
+      p.select = jest.fn().mockResolvedValue(mockFacultyUser);
+      User.findById.mockReturnValueOnce(p);
+    };
+
+    it('should set awaiting_pickup and not returned on faculty approval', async () => {
+      mockFacultyLookup();
+      const claimDoc = {
+        _id: claimId,
+        status: 'pending',
+        claimant: { _id: userAId, name: 'Alice Student', email: 'alice@campus.edu' },
+        itemId: { _id: foundItemId, title: 'Found Tablet', category: 'Electronics', custodyStatus: 'department_received' },
+        lostItemId: { _id: lostItemId, title: 'Lost Tablet' },
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Claim.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnThis(),
+        session: jest.fn().mockResolvedValue(claimDoc),
+      });
+      Item.findByIdAndUpdate = jest.fn().mockResolvedValue({});
+      Claim.updateMany = jest.fn().mockResolvedValue({ modifiedCount: 0 });
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/approve`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ verificationMethod: 'ID Card', verificationNotes: 'Verified' });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty('message', 'Claim approved. The item is ready for collection.');
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledTimes(1);
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledWith(
+        foundItemId,
+        { custodyStatus: 'awaiting_pickup' },
+        { session: mongoose.mockSessionInstance }
+      );
+    });
+
+    it('should set awaiting_pickup and not returned on admin panel approval', async () => {
+      const claimDoc = {
+        _id: claimId,
+        status: 'pending',
+        claimant: { _id: userAId, name: 'Alice Student', email: 'alice@campus.edu' },
+        itemId: { _id: foundItemId, title: 'Found Phone', category: 'Electronics', custodyStatus: 'department_received' },
+        lostItemId: { _id: lostItemId, title: 'Lost Phone' },
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Claim.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnThis(),
+        session: jest.fn().mockResolvedValue(claimDoc),
+      });
+      Item.findByIdAndUpdate = jest.fn().mockResolvedValue({});
+      Claim.updateMany = jest.fn().mockResolvedValue({ modifiedCount: 0 });
+
+      const response = await request(app)
+        .patch(`/api/admin/claims/${claimId}/approve`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty('message', 'Claim approved. The item is ready for collection.');
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledTimes(1);
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledWith(
+        foundItemId,
+        { custodyStatus: 'awaiting_pickup' },
+        { session: mongoose.mockSessionInstance }
+      );
+    });
+
+    it('should reject non-admin on admin mark-handed-over route', async () => {
+      const response = await request(app)
+        .patch(`/api/admin/claims/${claimId}/mark-handed-over`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(403);
+    });
+
+    it('should allow admin to mark an awaiting_pickup claim as handed over', async () => {
+      const claimDoc = {
+        _id: claimId,
+        status: 'approved',
+        department: 'ECE Department',
+        claimant: { _id: userAId, name: 'Alice Student', email: 'alice@campus.edu' },
+        itemId: { _id: foundItemId, title: 'Found Keys', category: 'Keys', custodyStatus: 'awaiting_pickup' },
+        lostItemId: { _id: lostItemId, title: 'Lost Keys' },
+      };
+      Claim.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnThis(),
+        session: jest.fn().mockResolvedValue(claimDoc),
+      });
+      Item.findByIdAndUpdate = jest.fn().mockResolvedValue({});
+      Claim.findByIdAndUpdate = jest.fn().mockResolvedValue({});
+
+      const response = await request(app)
+        .patch(`/api/admin/claims/${claimId}/mark-handed-over`)
+        .set('Cookie', [adminPanelCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledWith(
+        foundItemId,
+        expect.objectContaining({ status: 'resolved', is_resolved: true, custodyStatus: 'returned' }),
+        { session: mongoose.mockSessionInstance }
+      );
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledWith(
+        lostItemId,
+        { status: 'resolved', is_resolved: true },
+        { session: mongoose.mockSessionInstance }
+      );
+    });
+
+    it('should reject student on faculty mark-handed-over with 403', async () => {
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/mark-handed-over`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(403);
+    });
+
+    it('should reject faculty mark-handed-over for wrong department with 403', async () => {
+      mockFacultyLookup();
+      Claim.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnThis(),
+        session: jest.fn().mockResolvedValue({
+          _id: claimId,
+          status: 'approved',
+          department: 'Other Department',
+          itemId: { _id: foundItemId, custodyStatus: 'awaiting_pickup' },
+        }),
+      });
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/mark-handed-over`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(403);
+    });
+
+    it('should reject faculty mark-handed-over when item is not awaiting_pickup with 409', async () => {
+      mockFacultyLookup();
+      Claim.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnThis(),
+        session: jest.fn().mockResolvedValue({
+          _id: claimId,
+          status: 'approved',
+          department: 'CSE Department',
+          itemId: { _id: foundItemId, custodyStatus: 'department_received' },
+        }),
+      });
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/mark-handed-over`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+    });
+
+    it('should allow faculty mark-handed-over for matching department and awaiting_pickup item', async () => {
+      mockFacultyLookup();
+      Claim.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnThis(),
+        session: jest.fn().mockResolvedValue({
+          _id: claimId,
+          status: 'approved',
+          department: 'CSE Department',
+          verificationMethod: 'ID Card',
+          verificationNotes: 'Checked',
+          claimant: { _id: userAId, name: 'Alice Student', email: 'alice@campus.edu' },
+          itemId: { _id: foundItemId, title: 'Found Bag', category: 'Bag / Backpack', custodyStatus: 'awaiting_pickup' },
+          lostItemId: { _id: lostItemId, title: 'Lost Bag' },
+        }),
+      });
+      Item.findByIdAndUpdate = jest.fn().mockResolvedValue({});
+      Claim.findByIdAndUpdate = jest.fn().mockResolvedValue({});
+
+      const response = await request(app)
+        .patch(`/api/claims/${claimId}/mark-handed-over`)
+        .set('Cookie', [facultyCookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(200);
+      expect(Item.findByIdAndUpdate).toHaveBeenCalledWith(
+        foundItemId,
+        expect.objectContaining({ status: 'resolved', is_resolved: true, custodyStatus: 'returned' }),
+        { session: mongoose.mockSessionInstance }
+      );
+      expect(Activity.create).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ type: 'item_resolved' })]),
+        expect.objectContaining({ session: mongoose.mockSessionInstance, ordered: true })
+      );
+    });
+
+    it('should refuse new claim on an awaiting_pickup item with 409', async () => {
+      Item.findById.mockResolvedValueOnce({
+        _id: foundItemId,
+        type: 'found',
+        status: 'pending',
+        is_resolved: false,
+        custodyStatus: 'awaiting_pickup',
+        postedBy: userBId,
+      });
+
+      const response = await request(app)
+        .post(`/api/claims/${foundItemId}`)
+        .set('Cookie', [userACookie])
+        .set('X-CSRF-Token', csrfToken);
+
+      expect(response.status).toBe(409);
+      expect(response.body).toHaveProperty('message', 'This item is already approved for another student.');
+    });
+  });
 });
 

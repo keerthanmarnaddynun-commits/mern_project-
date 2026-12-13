@@ -26,6 +26,8 @@ import {
   confirmItemReceipt, 
   denyItemReceipt,
   getDepartmentClaims, 
+  getAwaitingPickupClaims,
+  markClaimHandedOver,
   approveClaim,
   rejectClaim
 } from '../../services/api';
@@ -38,6 +40,7 @@ interface DepartmentClaim {
   manualReasonType?: string;
   manualReasonText?: string;
   createdAt: string;
+  updatedAt?: string;
   claimant?: {
     _id: string;
     name: string;
@@ -60,7 +63,8 @@ export default function FacultyDashboard() {
   const { user } = useAuth();
   const [items, setItems] = useState<Item[]>([]);
   const [claims, setClaims] = useState<DepartmentClaim[]>([]);
-  const [activeTab, setActiveTab] = useState<'receipts' | 'claims'>('claims');
+  const [pickupClaims, setPickupClaims] = useState<DepartmentClaim[]>([]);
+  const [activeTab, setActiveTab] = useState<'receipts' | 'claims' | 'pickup'>('claims');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -150,12 +154,14 @@ export default function FacultyDashboard() {
     setLoading(true);
     setError('');
     try {
-      const [itemsData, claimsData] = await Promise.all([
+      const [itemsData, claimsData, pickupData] = await Promise.all([
         fetchAwaitingReceipt(),
-        getDepartmentClaims()
+        getDepartmentClaims(),
+        getAwaitingPickupClaims()
       ]);
       setItems(itemsData);
       setClaims(claimsData);
+      setPickupClaims(pickupData);
     } catch {
       setError('Failed to load department dashboard data.');
     } finally {
@@ -265,18 +271,48 @@ export default function FacultyDashboard() {
         verificationMethod,
         verificationNotes: verificationNotes.trim(),
       });
-      setSuccessMessage('Item successfully returned!');
-      setToast({ message: 'Item successfully returned!', type: 'success' });
+      setSuccessMessage('Claim approved. The item is ready for collection.');
+      setToast({ message: 'Claim approved. The item is ready for collection.', type: 'success' });
       setIsModalOpen(false);
       setSelectedClaimToApprove(null);
       setVerificationNotes('');
       await loadAll();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      setModalError(msg || 'Failed to approve claim and record return. Please try again.');
+      setModalError(msg || 'Failed to approve claim. Please try again.');
     } finally {
       setActionLoading(null);
     }
+  };
+
+  const executeMarkHandedOver = async (claimId: string) => {
+    setActionLoading(`handover-${claimId}`);
+    setSuccessMessage(null);
+    setError('');
+    try {
+      await markClaimHandedOver(claimId);
+      setSuccessMessage('Item marked as handed over successfully.');
+      setToast({ message: 'Item marked as handed over successfully.', type: 'success' });
+      await loadAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(msg || 'Failed to mark item as handed over. Please try again.');
+      setToast({ message: msg || 'Failed to mark item as handed over.', type: 'error' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const promptMarkHandedOver = (claim: DepartmentClaim) => {
+    openConfirmModal(
+      {
+        title: 'Mark as handed over',
+        message: `Has "${claim.itemId?.title || 'this item'}" been physically handed over to ${claim.claimant?.name || 'the claimant'}?`,
+        confirmText: 'Mark as handed over',
+        confirmVariant: 'success',
+      },
+      () => executeMarkHandedOver(claim._id)
+    );
   };
 
   const executeReject = async (claimId: string) => {
@@ -429,6 +465,27 @@ export default function FacultyDashboard() {
               }`}
             >
               {awaitingItems.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('pickup')}
+            className={`pb-3.5 px-4 text-sm font-bold border-b-2 flex items-center gap-2 transition-all ${
+              activeTab === 'pickup'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <CheckCircle className="w-4 h-4" />
+            Approved, awaiting collection
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                activeTab === 'pickup'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-gray-100 text-gray-600'
+              }`}
+            >
+              {pickupClaims.length}
             </span>
           </button>
         </div>
@@ -760,13 +817,72 @@ export default function FacultyDashboard() {
                             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-emerald-100 active:scale-[0.98]"
                           >
                             <Handshake className="w-4 h-4" />
-                            {actionLoading === `approve-${claim._id}` ? 'Processing Handover...' : 'Approve & Handover'}
+                            {actionLoading === `approve-${claim._id}` ? 'Processing...' : 'Approve Claim'}
                           </button>
                         </div>
                       </div>
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Section 3: Approved, awaiting collection */}
+        {activeTab === 'pickup' && (
+          <div>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                <CheckCircle className="w-5 h-5 text-emerald-600" />
+                Approved, awaiting collection
+              </h2>
+            </div>
+
+            {loading ? (
+              <div className="flex items-center justify-center py-24">
+                <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+              </div>
+            ) : pickupClaims.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-gray-100 p-12 text-center shadow-sm">
+                <div className="w-12 h-12 rounded-full bg-emerald-50 flex items-center justify-center mx-auto mb-3 text-emerald-600">
+                  <CheckCircle className="w-6 h-6" />
+                </div>
+                <h3 className="text-base font-bold text-gray-900 mb-1">No items awaiting collection</h3>
+                <p className="text-sm text-gray-500 max-w-md mx-auto">
+                  Approved claims ready for student pickup will appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {pickupClaims.map((claim) => (
+                  <div
+                    key={claim._id}
+                    className="bg-white rounded-2xl border border-emerald-200 shadow-sm p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1">
+                      <h3 className="text-base font-bold text-gray-900">
+                        {claim.itemId?.title || 'Found Item'}
+                      </h3>
+                      <p className="text-sm text-gray-600">
+                        Claimant: <span className="font-semibold">{claim.claimant?.name || 'Unknown'}</span>
+                        {claim.claimant?.email ? ` (${claim.claimant.email})` : ''}
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        Approved: {formatDate(claim.updatedAt || claim.createdAt)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => promptMarkHandedOver(claim)}
+                      disabled={actionLoading === `handover-${claim._id}`}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-emerald-100 active:scale-[0.98]"
+                    >
+                      <Handshake className="w-4 h-4" />
+                      {actionLoading === `handover-${claim._id}` ? 'Updating...' : 'Mark as handed over'}
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
           </div>

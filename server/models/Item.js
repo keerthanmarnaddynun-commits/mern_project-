@@ -55,7 +55,7 @@ const itemSchema = new mongoose.Schema(
     },
     custodyStatus: {
       type: String,
-      enum: ['not_handed_over', 'awaiting_confirmation', 'department_received', 'returned', 'rejected', 'recall_pending', 'ready_for_pickup'],
+      enum: ['not_handed_over', 'awaiting_confirmation', 'department_received', 'awaiting_pickup', 'returned', 'rejected', 'recall_pending', 'ready_for_pickup'],
       default: 'not_handed_over',
     },
     custodyLocation: {

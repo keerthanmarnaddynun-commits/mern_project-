@@ -322,19 +322,10 @@ const approveClaim = async (req, res) => {
     claim.status = 'approved';
     await claim.save({ session });
 
-    // Mark items as resolved
+    // Mark Found Item as awaiting_pickup (item is not returned until physical handover)
     await Item.findByIdAndUpdate(claim.itemId._id, {
-      status: 'resolved',
-      is_resolved: true,
-      custodyStatus: 'returned',
+      custodyStatus: 'awaiting_pickup',
     }, { session });
-
-    if (claim.lostItemId) {
-      await Item.findByIdAndUpdate(claim.lostItemId._id, {
-        status: 'resolved',
-        is_resolved: true,
-      }, { session });
-    }
 
     // Auto-reject other claims for the same found item
     const otherClaims = await Claim.updateMany(
@@ -343,7 +334,7 @@ const approveClaim = async (req, res) => {
       { session }
     );
 
-    // Logging Activity
+    // Logging Activity (item_resolved is deferred until mark-handed-over)
     const activitiesToLog = [
       {
         type: 'claim_approved',
@@ -355,16 +346,6 @@ const approveClaim = async (req, res) => {
         claimId: claim._id,
         itemId: claim.itemId._id,
       },
-      {
-        type: 'item_resolved',
-        message: `Items "${claim.itemId.title}" and "${claim.lostItemId?.title || ''}" marked as resolved.`,
-        actorName: 'Admin',
-        actorEmail: req.admin?.email,
-        metadata: {
-          category: claim.itemId.category || null,
-          keyword: extractKeyword(claim.itemId.title),
-        },
-      }
     ];
 
     if (otherClaims.modifiedCount > 0) {
@@ -381,7 +362,7 @@ const approveClaim = async (req, res) => {
     await session.commitTransaction();
 
     return res.json({
-      message: 'Claim approved successfully',
+      message: 'Claim approved. The item is ready for collection.',
       approvedClaim: claim,
       autoRejectedCount: otherClaims.modifiedCount || 0,
     });
@@ -612,12 +593,56 @@ const getAuditLogs = async (req, res) => {
   }
 };
 
+const { performMarkClaimHandedOver } = require('./claimController');
+
+const getAdminAwaitingPickupClaims = async (req, res) => {
+  try {
+    const claims = await Claim.find({ status: 'approved' })
+      .populate('claimant', 'name email')
+      .populate({
+        path: 'itemId',
+        select: '_id title description category type location date_occurred image_url status createdAt postedBy custodyStatus is_resolved isDisputed custodyLocation custodyDepartment',
+        populate: { path: 'postedBy', select: 'name email' },
+      })
+      .populate({
+        path: 'lostItemId',
+        select: '_id title description category type location date_occurred image_url status createdAt postedBy custodyStatus is_resolved isDisputed',
+        populate: { path: 'postedBy', select: 'name email' },
+      })
+      .sort({ createdAt: 1 })
+      .limit(100)
+      .lean();
+
+    const awaitingClaims = claims.filter(
+      (claim) => claim.itemId && claim.itemId.custodyStatus === 'awaiting_pickup'
+    );
+
+    return res.status(200).json(awaitingClaims);
+  } catch (error) {
+    console.error('getAdminAwaitingPickupClaims error:', error);
+    return res.status(500).json({ message: 'Server error fetching awaiting pickup claims' });
+  }
+};
+
+const markAdminClaimHandedOver = async (req, res) => {
+  return performMarkClaimHandedOver(res, {
+    claimId: req.params.claimId,
+    actorName: 'Admin',
+    actorEmail: req.admin?.email || null,
+    actorUserId: null,
+    actorRole: 'admin',
+    requireDepartment: false,
+  });
+};
+
 module.exports = {
   loginAdmin,
   getOverview,
   getClaims,
   approveClaim,
   rejectClaim,
+  getAdminAwaitingPickupClaims,
+  markAdminClaimHandedOver,
   getAllItems,
   getActivity,
   closeDispute,

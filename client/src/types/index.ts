@@ -1,6 +1,6 @@
 export type ItemType = 'lost' | 'found';
 export type ItemStatus = 'pending' | 'resolved';
-export type CustodyStatus = 'not_handed_over' | 'awaiting_confirmation' | 'department_received' | 'returned' | 'rejected' | 'recall_pending' | 'ready_for_pickup';
+export type CustodyStatus = 'not_handed_over' | 'awaiting_confirmation' | 'department_received' | 'awaiting_pickup' | 'returned' | 'rejected' | 'recall_pending' | 'ready_for_pickup';
 
 export interface Item {
   _id: string;

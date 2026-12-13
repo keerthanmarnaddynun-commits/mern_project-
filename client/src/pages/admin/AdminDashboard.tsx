@@ -1108,11 +1108,21 @@ const OverviewTab = ({ refreshKey }: { refreshKey?: number }) => {
 
 const ClaimsTab = () => {
   const [claims, setClaims] = useState<any[]>([]);
+  const [pickupClaims, setPickupClaims] = useState<
+    {
+      _id: string;
+      itemId?: { title?: string };
+      foundItem?: { title?: string };
+      claimant?: { name?: string; email?: string };
+      updatedAt?: string;
+      createdAt: string;
+    }[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [confirmModal, setConfirmModal] = useState<{
     id: string;
-    type: 'approve' | 'reject';
+    type: 'approve' | 'reject' | 'handover';
   } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [notification, setNotification] = useState<{
@@ -1129,9 +1139,11 @@ const ClaimsTab = () => {
 
   const fetchClaims = () => {
     setLoading(true);
-    adminApi
-      .getClaims()
-      .then(setClaims)
+    Promise.all([adminApi.getClaims(), adminApi.getAwaitingPickupClaims()])
+      .then(([pendingData, pickupData]) => {
+        setClaims(pendingData);
+        setPickupClaims(pickupData);
+      })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
   };
@@ -1154,7 +1166,7 @@ const ClaimsTab = () => {
     try {
       const res = await adminApi.approveClaim(confirmModal.id);
       setNotification({
-        message: `${res.message}. Auto-rejected ${res.autoRejectedCount} other claim(s).`,
+        message: `${res.message} Auto-rejected ${res.autoRejectedCount} other claim(s).`,
         type: 'success',
       });
       setConfirmModal(null);
@@ -1162,6 +1174,27 @@ const ClaimsTab = () => {
     } catch (err: any) {
       setNotification({
         message: err.message || 'Failed to approve claim.',
+        type: 'error',
+      });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const executeMarkHandedOver = async () => {
+    if (!confirmModal) return;
+    setActionLoading(true);
+    try {
+      const res = await adminApi.markClaimHandedOver(confirmModal.id);
+      setNotification({
+        message: res.message || 'Item marked as handed over successfully.',
+        type: 'success',
+      });
+      setConfirmModal(null);
+      fetchClaims();
+    } catch (err: unknown) {
+      setNotification({
+        message: err instanceof Error ? err.message : 'Failed to mark item as handed over.',
         type: 'error',
       });
     } finally {
@@ -1400,7 +1433,7 @@ const ClaimsTab = () => {
                     onClick={() => handleApproveClick(claim._id)}
                     className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 font-medium transition-colors shadow-sm"
                   >
-                    Approve & Resolve Items
+                    Approve Claim
                   </button>
                 </div>
               </div>
@@ -1408,6 +1441,48 @@ const ClaimsTab = () => {
           })}
         </div>
       )}
+
+      {/* Approved, awaiting collection */}
+      <div className="mt-10">
+        <h2 className="text-2xl font-bold text-gray-800 mb-4">Approved, awaiting collection</h2>
+        {pickupClaims.length === 0 ? (
+          <div className="bg-white p-6 rounded-lg shadow text-center text-gray-500">
+            No items awaiting collection.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {pickupClaims.map((claim) => (
+              <div
+                key={claim._id}
+                className="bg-white p-5 rounded-lg shadow border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div>
+                  <h3 className="text-base font-bold text-gray-900">
+                    {claim.itemId?.title || claim.foundItem?.title || 'Found Item'}
+                  </h3>
+                  <p className="text-sm text-gray-600">
+                    Claimant: <span className="font-semibold">{claim.claimant?.name || 'Unknown'}</span>
+                    {claim.claimant?.email ? ` (${claim.claimant.email})` : ''}
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    Approved: {new Date(claim.updatedAt || claim.createdAt).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setConfirmModal({ id: claim._id, type: 'handover' })}
+                  className="px-4 py-2 bg-emerald-600 text-white rounded-md hover:bg-emerald-700 font-medium transition-colors shadow-sm"
+                >
+                  Mark as handed over
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Confirmation Modal */}
       {confirmModal && (
@@ -1417,45 +1492,59 @@ const ClaimsTab = () => {
               <div className="flex justify-between items-start mb-6">
                 <div
                   className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm ${
-                    confirmModal.type === 'approve' ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600'
-                  }`}
-                >
-                  {confirmModal.type === 'approve' ? (
-                    <CheckCircle className="w-6 h-6" />
-                  ) : (
-                    <AlertTriangle className="w-6 h-6" />
-                  )}
-                </div>
-                <button onClick={() => setConfirmModal(null)} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">
-                  <X className="w-5 h-5 text-gray-400" />
-                </button>
+                  confirmModal.type === 'reject' ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'
+                }`}
+              >
+                {confirmModal.type === 'reject' ? (
+                  <AlertTriangle className="w-6 h-6" />
+                ) : (
+                  <CheckCircle className="w-6 h-6" />
+                )}
               </div>
+              <button onClick={() => setConfirmModal(null)} className="p-2 hover:bg-gray-100 rounded-xl transition-colors">
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
 
-              <h2 className="text-2xl font-bold text-gray-900 mb-2">
-                {confirmModal.type === 'approve' ? 'Approve claim?' : 'Reject claim?'}
-              </h2>
-              <p className="text-gray-500 text-sm leading-relaxed mb-8">
-                {confirmModal.type === 'approve'
-                  ? 'This will approve the claim, resolve the linked items, and may auto-reject other pending claims for this found item.'
-                  : 'This will reject the claim. The linked items will remain active.'}
-              </p>
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">
+              {confirmModal.type === 'approve'
+                ? 'Approve claim?'
+                : confirmModal.type === 'handover'
+                ? 'Mark as handed over?'
+                : 'Reject claim?'}
+            </h2>
+            <p className="text-gray-500 text-sm leading-relaxed mb-8">
+              {confirmModal.type === 'approve'
+                ? 'This will approve the claim, mark the item as ready for collection, and may auto-reject other pending claims for this found item.'
+                : confirmModal.type === 'handover'
+                ? 'Confirm that the item has been physically handed over to the approved claimant. This will mark the item as returned.'
+                : 'This will reject the claim. The linked items will remain active.'}
+            </p>
 
-              <div className="flex flex-col gap-3">
-                <button
-                  onClick={confirmModal.type === 'approve' ? executeApprove : executeReject}
-                  disabled={actionLoading}
-                  className={`w-full py-4 text-white font-bold rounded-2xl transition-all shadow-xl active:scale-[0.98] disabled:opacity-50 ${
-                    confirmModal.type === 'approve'
-                      ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-100'
-                      : 'bg-red-600 hover:bg-red-700 shadow-red-100'
-                  }`}
-                >
-                  {actionLoading
-                    ? 'Processing...'
-                    : confirmModal.type === 'approve'
-                    ? 'Approve Claim'
-                    : 'Reject Claim'}
-                </button>
+            <div className="flex flex-col gap-3">
+              <button
+                onClick={
+                  confirmModal.type === 'approve'
+                    ? executeApprove
+                    : confirmModal.type === 'handover'
+                    ? executeMarkHandedOver
+                    : executeReject
+                }
+                disabled={actionLoading}
+                className={`w-full py-4 text-white font-bold rounded-2xl transition-all shadow-xl active:scale-[0.98] disabled:opacity-50 ${
+                  confirmModal.type === 'reject'
+                    ? 'bg-red-600 hover:bg-red-700 shadow-red-100'
+                    : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-100'
+                }`}
+              >
+                {actionLoading
+                  ? 'Processing...'
+                  : confirmModal.type === 'approve'
+                  ? 'Approve Claim'
+                  : confirmModal.type === 'handover'
+                  ? 'Mark as handed over'
+                  : 'Reject Claim'}
+              </button>
                 <button
                   onClick={() => setConfirmModal(null)}
                   disabled={actionLoading}
@@ -1537,7 +1626,11 @@ const ItemsTab = ({ refreshKey }: { refreshKey?: number }) => {
                       item.status === 'resolved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                     }`}
                   >
-                    {item.status === 'resolved' ? 'RETURNED' : 'ACTIVE'}
+                    {item.custodyStatus === 'awaiting_pickup'
+                      ? 'READY FOR COLLECTION'
+                      : item.status === 'resolved'
+                      ? 'RETURNED'
+                      : 'ACTIVE'}
                   </span>
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
