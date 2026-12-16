@@ -436,6 +436,108 @@ const getAdminAwaitingPickupClaims = async (req, res) => {
   }
 };
 
+// GET /api/admin/disputes/:id/compare
+const getDisputeCompare = async (req, res) => {
+  try {
+    const dispute = await Dispute.findById(req.params.id)
+      .populate('itemId', 'title category custodyDepartment custodyLocation handoverDate custodyStatus')
+      .populate('challengerId', 'name')
+      .populate('currentOwnerId', 'name')
+      .lean();
+
+    if (!dispute) {
+      return res.status(404).json({ message: 'Dispute not found' });
+    }
+
+    const item = dispute.itemId;
+    if (!item) {
+      return res.status(404).json({ message: 'Associated item not found' });
+    }
+
+    const pickLostReport = (doc) => {
+      if (!doc) return null;
+      return {
+        _id: doc._id,
+        title: doc.title || null,
+        description: doc.description || null,
+        category: doc.category || null,
+        location: doc.location || null,
+        date_occurred: doc.date_occurred || null,
+        image_url: doc.image_url || null,
+      };
+    };
+
+    const ownerClaim = await Claim.findOne({
+      itemId: item._id,
+      status: 'approved',
+    })
+      .select('lostItemId claimType manualReasonType manualReasonText verificationMethod verificationNotes createdAt')
+      .populate('lostItemId', 'title description category location date_occurred image_url')
+      .lean();
+
+    const challengerUserId = dispute.challengerId?._id || null;
+    let disputerClaim = null;
+    if (challengerUserId) {
+      disputerClaim = await Claim.findOne({
+        itemId: item._id,
+        claimant: challengerUserId,
+      })
+        .select('lostItemId')
+        .populate('lostItemId', 'title description category location date_occurred image_url')
+        .lean();
+    }
+
+    let disputerLostReport = disputerClaim?.lostItemId || null;
+    if (!disputerLostReport && challengerUserId && item.category) {
+      disputerLostReport = await Item.findOne({
+        postedBy: challengerUserId,
+        type: 'lost',
+        category: item.category,
+      })
+        .select('title description category location date_occurred image_url')
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+
+    return res.status(200).json({
+      disputeId: dispute._id,
+      status: dispute.status,
+      foundItem: {
+        _id: item._id,
+        title: item.title || null,
+        category: item.category || null,
+        custodyLocation: item.custodyDepartment || item.custodyLocation || null,
+        handoverDate: item.handoverDate || null,
+      },
+      currentOwner: {
+        name: dispute.currentOwnerId?.name || 'Unknown',
+        lostReport: pickLostReport(ownerClaim?.lostItemId),
+        claim: ownerClaim
+          ? {
+              claimType: ownerClaim.claimType || null,
+              manualReasonType: ownerClaim.manualReasonType || null,
+              manualReasonText: ownerClaim.manualReasonText || null,
+              verificationMethod: ownerClaim.verificationMethod || null,
+              verificationNotes: ownerClaim.verificationNotes || null,
+              claimedAt: ownerClaim.createdAt || null,
+            }
+          : null,
+        handedOverAt: item.handoverDate || null,
+      },
+      disputer: {
+        name: dispute.challengerId?.name || 'Unknown',
+        lostReport: pickLostReport(disputerLostReport),
+        reason: dispute.reason || null,
+        proofUrl: dispute.proofUrl || null,
+        raisedAt: dispute.createdAt || null,
+      },
+    });
+  } catch (error) {
+    console.error('getDisputeCompare error:', error);
+    return res.status(500).json({ message: 'Server error loading dispute comparison' });
+  }
+};
+
 module.exports = {
   loginAdmin,
   getOverview,
@@ -445,5 +547,6 @@ module.exports = {
   getActivity,
   closeDispute,
   getAuditLogs,
+  getDisputeCompare,
 };
 

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { adminApi } from '../../services/adminApi';
-import { getSafeExternalUrl } from '../../utils/sanitizeUrl';
+import DisputeComparePanel from '../../components/DisputeComparePanel';
 import { getDisputes, resolveDispute, confirmReturn } from '../../services/api';
 import type { Dispute } from '../../types';
 import LogoutModal from '../../components/LogoutModal';
@@ -213,9 +213,6 @@ const DisputesTab = ({
   const [adminNotes, setAdminNotes] = useState('');
   const [actionLoading, setActionLoading] = useState<'approve' | 'reject' | null>(null);
   const [confirmReturnLoading, setConfirmReturnLoading] = useState<string | null>(null);
-  const sanitizedProofUrl = selectedDispute
-    ? getSafeExternalUrl(selectedDispute.proofUrl || '')
-    : null;
 
   const handleConfirmReturn = async (disputeId: string, itemTitle: string) => {
     const confirmed = window.confirm(
@@ -480,7 +477,7 @@ const DisputesTab = ({
                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl transition-all border border-indigo-200/80 shadow-xs"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            <span>Review</span>
+                            <span>View details</span>
                           </button>
                         )}
 
@@ -547,8 +544,8 @@ const DisputesTab = ({
 
       {/* Dispute Detail Modal */}
       {selectedDispute && (
-        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-gray-100 overflow-hidden my-8">
+        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-5xl w-full shadow-2xl border border-gray-100 overflow-hidden my-4 sm:my-8">
             {/* Modal Header */}
             <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-gradient-to-r from-gray-50 to-white">
               <div className="flex items-center gap-3">
@@ -574,85 +571,8 @@ const DisputesTab = ({
             </div>
 
             {/* Modal Content */}
-            <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto">
-              {/* Item Card */}
-              <div className="bg-gray-50 rounded-2xl p-4 border border-gray-200 flex items-center gap-4">
-                {selectedDispute.itemId?.image_url ? (
-                  <img
-                    src={selectedDispute.itemId.image_url}
-                    alt={selectedDispute.itemId.title}
-                    className="w-16 h-16 rounded-xl object-cover border border-gray-200 shrink-0"
-                  />
-                ) : (
-                  <div className="w-16 h-16 rounded-xl bg-gray-200 text-gray-500 flex items-center justify-center text-2xl shrink-0">
-                    📦
-                  </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  <h4 className="text-base font-bold text-gray-900 truncate">
-                    {selectedDispute.itemId?.title || 'Unknown Item'}
-                  </h4>
-                  <div className="flex flex-wrap items-center gap-2 mt-1">
-                    <span className="text-[11px] font-semibold text-gray-600 bg-white px-2.5 py-0.5 rounded-md border border-gray-200">
-                      {selectedDispute.itemId?.category || 'General'}
-                    </span>
-                    <span className="text-[11px] font-semibold text-gray-600 bg-white px-2.5 py-0.5 rounded-md border border-gray-200">
-                      Custody: {selectedDispute.itemId?.custodyStatus || 'returned'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Parties Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4">
-                  <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider block mb-1">
-                    Challenger (Disputant)
-                  </span>
-                  <p className="text-sm font-bold text-amber-950">{selectedDispute.challengerId?.name || 'Unknown'}</p>
-                  <p className="text-xs text-amber-800 font-mono mt-0.5">{selectedDispute.challengerId?.email || 'N/A'}</p>
-                </div>
-
-                <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4">
-                  <span className="text-[10px] font-black text-blue-800 uppercase tracking-wider block mb-1">
-                    Current Item Holder
-                  </span>
-                  <p className="text-sm font-bold text-blue-950">{selectedDispute.currentOwnerId?.name || 'Unknown'}</p>
-                  <p className="text-xs text-blue-800 font-mono mt-0.5">{selectedDispute.currentOwnerId?.email || 'N/A'}</p>
-                </div>
-              </div>
-
-              {/* Challenger Reason */}
-              <div>
-                <span className="text-xs font-bold text-gray-800 uppercase tracking-wider block mb-1.5">
-                  Challenger's Stated Reason
-                </span>
-                <div className="bg-amber-50/40 border border-amber-200 rounded-2xl p-4">
-                  <p className="text-xs sm:text-sm text-amber-950 whitespace-pre-wrap leading-relaxed font-medium">
-                    {selectedDispute.reason}
-                  </p>
-                </div>
-              </div>
-
-              {/* Proof URL */}
-              <div>
-                <span className="text-xs font-bold text-gray-800 uppercase tracking-wider block mb-1.5">
-                  Ownership Proof Link
-                </span>
-                {sanitizedProofUrl ? (
-                  <a
-                    href={sanitizedProofUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-between w-full p-3.5 bg-blue-50/50 hover:bg-blue-50 text-blue-700 font-medium text-xs rounded-2xl border border-blue-200 transition-colors break-all"
-                  >
-                    <span className="truncate pr-2">{sanitizedProofUrl}</span>
-                    <ExternalLink className="w-4 h-4 shrink-0 text-blue-600" />
-                  </a>
-                ) : (
-                  <span>No valid proof link provided</span>
-                )}
-              </div>
+            <div className="p-4 sm:p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+              <DisputeComparePanel disputeId={selectedDispute._id} />
 
               {/* Existing Admin Notes (if any) */}
               {selectedDispute.adminNotes && (

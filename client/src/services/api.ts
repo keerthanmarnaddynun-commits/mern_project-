@@ -266,6 +266,53 @@ export const confirmReturn = async (id: string) => {
   return data;
 };
 
+export interface DisputeCompareLostReport {
+  _id: string;
+  title: string | null;
+  description: string | null;
+  category: string | null;
+  location: string | null;
+  date_occurred: string | null;
+  image_url: string | null;
+}
+
+export interface DisputeCompareResponse {
+  disputeId: string;
+  status: string;
+  foundItem: {
+    _id: string;
+    title: string | null;
+    category: string | null;
+    custodyLocation: string | null;
+    handoverDate: string | null;
+  };
+  currentOwner: {
+    name: string;
+    lostReport: DisputeCompareLostReport | null;
+    claim: {
+      claimType: string | null;
+      manualReasonType: string | null;
+      manualReasonText: string | null;
+      verificationMethod: string | null;
+      verificationNotes: string | null;
+      claimedAt: string | null;
+    } | null;
+    handedOverAt: string | null;
+  };
+  disputer: {
+    name: string;
+    lostReport: DisputeCompareLostReport | null;
+    reason: string | null;
+    proofUrl: string | null;
+    raisedAt: string | null;
+  };
+}
+
+export const getDisputeCompare = async (id: string): Promise<DisputeCompareResponse> => {
+  const { data } = await API.get(`/admin/disputes/${id}/compare`);
+  return data;
+};
+
 export const getUserNotifications = async () => {
   const { data } = await API.get('/notifications');
   return Array.isArray(data) ? data : [];

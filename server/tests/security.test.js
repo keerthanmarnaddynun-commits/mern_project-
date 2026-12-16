@@ -3369,5 +3369,200 @@ describe('Security & Access Control Integration Tests', () => {
       expect(recoverRes.status).toBe(200);
     });
   });
+
+  describe('Test Suite 24: Admin Dispute Compare Reports', () => {
+    const disputeId = '507f1f77bcf86cd799439171';
+    const itemId = '507f1f77bcf86cd799439172';
+    const ownerId = '507f1f77bcf86cd799439173';
+    const disputerId = '507f1f77bcf86cd799439174';
+    const ownerLostId = '507f1f77bcf86cd799439175';
+    const disputerLostId = '507f1f77bcf86cd799439176';
+    const studentId = '507f1f77bcf86cd799439177';
+
+    const mockStudent = {
+      _id: studentId,
+      name: 'Student User',
+      email: 'studentcmp@campus.edu',
+      role: 'user',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let adminPanelCookie;
+    let studentCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      adminPanelCookie = `token=${jwt.sign({ email: 'admin@campus.edu', role: 'admin', isAdmin: true }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+      studentCookie = `token=${jwt.sign({ id: studentId, userId: studentId, role: 'user', tokenVersion: 0 }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+    });
+
+    const mockDisputeCompareFind = (doc) => {
+      Dispute.findById.mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              lean: jest.fn().mockResolvedValue(doc),
+            }),
+          }),
+        }),
+      });
+    };
+
+    const mockClaimFindOneLean = (doc) => {
+      Claim.findOne.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          populate: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue(doc),
+          }),
+        }),
+      });
+    };
+
+    it('returns 200 with both sides and omits email/phone/contact/password fields', async () => {
+      mockDisputeCompareFind({
+        _id: disputeId,
+        status: 'pending',
+        reason: 'This is my blue backpack',
+        proofUrl: 'https://example.com/proof.jpg',
+        createdAt: new Date('2026-12-10T10:00:00Z'),
+        itemId: {
+          _id: itemId,
+          title: 'Blue Backpack',
+          category: 'Bag / Backpack',
+          custodyDepartment: 'CSE Department',
+          handoverDate: new Date('2026-12-09T10:00:00Z'),
+          contact_email: 'leak@campus.edu',
+        },
+        currentOwnerId: {
+          _id: ownerId,
+          name: 'Alice Owner',
+          email: 'alice@campus.edu',
+          password: 'hashed-password',
+        },
+        challengerId: {
+          _id: disputerId,
+          name: 'Bob Disputer',
+          email: 'bob@campus.edu',
+          password: 'hashed-password-2',
+        },
+      });
+
+      mockClaimFindOneLean({
+        claimType: 'manual_review',
+        manualReasonType: 'wording_difference',
+        manualReasonText: 'Has my initials inside',
+        verificationMethod: 'ID Card',
+        verificationNotes: 'Matched description',
+        createdAt: new Date('2026-12-08T10:00:00Z'),
+        lostItemId: {
+          _id: ownerLostId,
+          title: 'Lost Navy Bag',
+          description: 'Navy bag with zipper',
+          category: 'Bag / Backpack',
+          location: 'Library',
+          date_occurred: new Date('2026-12-07T00:00:00Z'),
+          image_url: 'https://example.com/owner.jpg',
+          contact_email: 'owner-contact@campus.edu',
+          contact_phone: '9999999999',
+        },
+      });
+
+      mockClaimFindOneLean({
+        lostItemId: {
+          _id: disputerLostId,
+          title: 'Lost Blue Backpack',
+          description: 'Blue bag with laptop sleeve',
+          category: 'Bag / Backpack',
+          location: 'Canteen',
+          date_occurred: new Date('2026-12-06T00:00:00Z'),
+          image_url: 'https://example.com/disputer.jpg',
+          contact_email: 'disputer-contact@campus.edu',
+          contact_phone: '8888888888',
+        },
+      });
+
+      const res = await request(app)
+        .get(`/api/admin/disputes/${disputeId}/compare`)
+        .set('Cookie', [adminPanelCookie]);
+
+      expect(res.status).toBe(200);
+      expect(res.body.foundItem.title).toBe('Blue Backpack');
+      expect(res.body.foundItem.custodyLocation).toBe('CSE Department');
+      expect(res.body.currentOwner.name).toBe('Alice Owner');
+      expect(res.body.currentOwner.lostReport.title).toBe('Lost Navy Bag');
+      expect(res.body.currentOwner.claim.manualReasonText).toBe('Has my initials inside');
+      expect(res.body.disputer.name).toBe('Bob Disputer');
+      expect(res.body.disputer.lostReport.title).toBe('Lost Blue Backpack');
+      expect(res.body.disputer.reason).toBe('This is my blue backpack');
+
+      const serialized = JSON.stringify(res.body);
+      expect(serialized).not.toContain('alice@campus.edu');
+      expect(serialized).not.toContain('bob@campus.edu');
+      expect(serialized).not.toContain('leak@campus.edu');
+      expect(serialized).not.toContain('contact_email');
+      expect(serialized).not.toContain('contact_phone');
+      expect(serialized).not.toContain('password');
+      expect(serialized).not.toContain('"email"');
+    });
+
+    it('returns 403 for a student', async () => {
+      const p = Promise.resolve(mockStudent);
+      p.select = jest.fn().mockResolvedValue(mockStudent);
+      User.findById.mockReturnValueOnce(p);
+
+      const res = await request(app)
+        .get(`/api/admin/disputes/${disputeId}/compare`)
+        .set('Cookie', [studentCookie]);
+
+      expect(res.status).toBe(403);
+    });
+
+    it('returns 400 for an invalid dispute id', async () => {
+      const res = await request(app)
+        .get('/api/admin/disputes/not-an-object-id/compare')
+        .set('Cookie', [adminPanelCookie]);
+
+      expect(res.status).toBe(400);
+    });
+
+    it('returns null when lost reports are missing', async () => {
+      mockDisputeCompareFind({
+        _id: disputeId,
+        status: 'pending',
+        reason: 'Missing reports case',
+        proofUrl: null,
+        createdAt: new Date('2026-12-10T10:00:00Z'),
+        itemId: {
+          _id: itemId,
+          title: 'Silver Watch',
+          category: 'Accessories',
+          custodyLocation: 'Main Desk',
+          handoverDate: new Date('2026-12-09T10:00:00Z'),
+        },
+        currentOwnerId: { _id: ownerId, name: 'Alice Owner' },
+        challengerId: { _id: disputerId, name: 'Bob Disputer' },
+      });
+
+      mockClaimFindOneLean(null);
+      mockClaimFindOneLean(null);
+      Item.findOne.mockReturnValueOnce({
+        select: jest.fn().mockReturnValue({
+          sort: jest.fn().mockReturnValue({
+            lean: jest.fn().mockResolvedValue(null),
+          }),
+        }),
+      });
+
+      const res = await request(app)
+        .get(`/api/admin/disputes/${disputeId}/compare`)
+        .set('Cookie', [adminPanelCookie]);
+
+      expect(res.status).toBe(200);
+      expect(res.body.currentOwner.lostReport).toBeNull();
+      expect(res.body.currentOwner.claim).toBeNull();
+      expect(res.body.disputer.lostReport).toBeNull();
+    });
+  });
 });
 

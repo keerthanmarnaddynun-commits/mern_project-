@@ -11,6 +11,7 @@ const {
   getActivity,
   closeDispute,
   getAuditLogs,
+  getDisputeCompare,
 } = require('../controllers/adminController');
 
 // Public admin route
@@ -24,5 +25,6 @@ router.get('/items', protectAdmin, getAllItems);
 router.patch('/items/:id/close-dispute', protectAdmin, validateObjectId, closeDispute);
 router.get('/activity', protectAdmin, getActivity);
 router.get('/audit-logs', protectAdmin, getAuditLogs);
+router.get('/disputes/:id/compare', protectAdmin, validateObjectId, getDisputeCompare);
 
 module.exports = router;
