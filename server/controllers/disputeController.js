@@ -175,6 +175,18 @@ const submitDispute = async (req, res) => {
       }
     ], { session, ordered: true });
 
+    // 5. Notify current owner with session
+    await Notification.create([
+      {
+        userId: currentOwnerId,
+        type: 'dispute_raised',
+        itemId: item._id,
+        itemTitle: item.title,
+        disputeId: savedDispute._id,
+        message: `A dispute has been raised on "${item.title}", which was handed over to you. You don't need to do anything right now. The admin will review it, and if a return is needed you will get another notification.`,
+      }
+    ], { session, ordered: true });
+
     await session.commitTransaction();
 
     auditLogger.log({

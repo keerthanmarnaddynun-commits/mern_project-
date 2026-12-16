@@ -39,7 +39,7 @@ interface Claim {
 
 interface Notification {
   id: string;
-  type: 'received' | 'submitted' | 'item_verified' | 'handover_denied' | 'claim_rejected' | 'dispute_resolved' | 'item_recovered' | string;
+  type: 'received' | 'submitted' | 'item_verified' | 'handover_denied' | 'claim_rejected' | 'dispute_raised' | 'dispute_resolved' | 'item_recovered' | string;
   status: string;
   message: string;
   timestamp: string;
@@ -107,6 +107,8 @@ export default function NotificationCenter({
       type: (n.type || 'general') as any,
       status: n.type === 'handover_denied' 
         ? 'handover_denied' 
+        : n.type === 'dispute_raised'
+        ? 'dispute_raised'
         : n.type === 'item_recovered' 
         ? 'item_verified' 
         : n.type === 'dispute_resolved' 
@@ -193,6 +195,8 @@ export default function NotificationCenter({
     switch (type) {
       case 'handover_denied':
         return <AlertCircle className="w-4 h-4 text-rose-600" />;
+      case 'dispute_raised':
+        return <AlertCircle className="w-4 h-4 text-amber-600" />;
       case 'item_verified':
         return <CheckCircle className="w-4 h-4 text-emerald-600" />;
       case 'claim_rejected':
@@ -203,6 +207,8 @@ export default function NotificationCenter({
     switch (status) {
       case 'handover_denied':
         return <AlertCircle className="w-4 h-4 text-rose-600" />;
+      case 'dispute_raised':
+        return <AlertCircle className="w-4 h-4 text-amber-600" />;
       case 'pending':
         return <Clock className="w-4 h-4 text-amber-500" />;
       case 'approved':
@@ -264,7 +270,7 @@ export default function NotificationCenter({
                     className="w-full text-left p-5 hover:bg-gray-50 transition-colors group"
                   >
                     <div className="flex gap-4">
-                      <div className={`mt-1 flex-shrink-0 ${n.type === 'handover_denied' ? 'p-1 bg-rose-100 rounded-lg' : ''}`}>
+                      <div className={`mt-1 flex-shrink-0 ${n.type === 'handover_denied' ? 'p-1 bg-rose-100 rounded-lg' : n.type === 'dispute_raised' ? 'p-1 bg-amber-100 rounded-lg' : ''}`}>
                         {getIcon(n.status, n.type)}
                       </div>
                       <div className="flex-1 min-w-0">
@@ -277,12 +283,13 @@ export default function NotificationCenter({
                           </span>
                           <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
                             n.type === 'handover_denied' ? 'bg-rose-100 text-rose-700' :
+                            n.type === 'dispute_raised' ? 'bg-amber-100 text-amber-700' :
                             n.status === 'pending' ? 'bg-amber-100 text-amber-700' :
                             n.status === 'approved' || n.status === 'item_verified' ? 'bg-emerald-100 text-emerald-700' :
                             n.status === 'rejected' || n.type === 'claim_rejected' ? 'bg-red-100 text-red-700' :
                             'bg-gray-100 text-gray-700'
                           }`}>
-                            {n.type === 'handover_denied' ? 'Handover Denied' : n.type === 'claim_rejected' ? 'Rejected' : n.status === 'item_verified' ? 'Verified' : n.status}
+                            {n.type === 'handover_denied' ? 'Handover Denied' : n.type === 'dispute_raised' ? 'Dispute Raised' : n.type === 'claim_rejected' ? 'Rejected' : n.status === 'item_verified' ? 'Verified' : n.status}
                           </span>
                         </div>
                       </div>
@@ -313,6 +320,7 @@ export default function NotificationCenter({
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-100">
             <div className={`p-6 border-b border-gray-50 ${
               selectedNotification.type === 'handover_denied' ? 'bg-rose-50/70 border-rose-100' :
+              selectedNotification.type === 'dispute_raised' ? 'bg-amber-50/70 border-amber-100' :
               selectedNotification.type === 'claim_rejected' || selectedNotification.status === 'rejected' ? 'bg-red-50/50 border-red-100' :
               selectedNotification.status === 'pending' ? 'bg-amber-50/50' :
               selectedNotification.status === 'approved' || selectedNotification.status === 'item_verified' ? 'bg-emerald-50/50' :
@@ -322,6 +330,7 @@ export default function NotificationCenter({
                 <div className="flex items-center gap-3">
                   <div className={`p-2 rounded-xl ${
                     selectedNotification.type === 'handover_denied' ? 'bg-rose-100 text-rose-600' :
+                    selectedNotification.type === 'dispute_raised' ? 'bg-amber-100 text-amber-600' :
                     selectedNotification.type === 'claim_rejected' || selectedNotification.status === 'rejected' ? 'bg-red-100 text-red-600' :
                     selectedNotification.status === 'pending' ? 'bg-white text-amber-600' :
                     selectedNotification.status === 'approved' || selectedNotification.status === 'item_verified' ? 'bg-white text-emerald-600' :
@@ -332,6 +341,7 @@ export default function NotificationCenter({
                   <div>
                     <h3 className="text-lg font-bold text-gray-900">
                       {selectedNotification.type === 'handover_denied' ? 'Handover Disputed / Recall' :
+                       selectedNotification.type === 'dispute_raised' ? 'Dispute Raised' :
                        selectedNotification.type === 'item_recovered' ? 'Item Ready for Pickup' :
                        selectedNotification.type === 'dispute_resolved' ? 'Dispute Resolved' :
                        selectedNotification.status === 'item_verified' ? 'Item Verification' : 'Claim Details'}
@@ -350,6 +360,7 @@ export default function NotificationCenter({
               <div className="flex gap-2">
                 <span className={`inline-flex px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider ${
                   selectedNotification.type === 'handover_denied' ? 'bg-rose-100 text-rose-800' :
+                  selectedNotification.type === 'dispute_raised' ? 'bg-amber-100 text-amber-800' :
                   selectedNotification.type === 'item_recovered' ? 'bg-emerald-100 text-emerald-800' :
                   selectedNotification.type === 'dispute_resolved' ? 'bg-blue-100 text-blue-800' :
                   selectedNotification.type === 'claim_rejected' || selectedNotification.status === 'rejected' ? 'bg-red-100 text-red-800' :
@@ -358,6 +369,7 @@ export default function NotificationCenter({
                   'bg-gray-200 text-gray-800'
                 }`}>
                   {selectedNotification.type === 'handover_denied' ? 'Handover Denied / Recall' :
+                   selectedNotification.type === 'dispute_raised' ? 'Under Review' :
                    selectedNotification.type === 'item_recovered' ? 'Ready for Pickup' :
                    selectedNotification.type === 'dispute_resolved' ? 'Recall Pending' :
                    selectedNotification.type === 'claim_rejected' ? 'Rejected' :
