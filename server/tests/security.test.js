@@ -3564,5 +3564,173 @@ describe('Security & Access Control Integration Tests', () => {
       expect(res.body.disputer.lostReport).toBeNull();
     });
   });
+
+  describe('Test Suite 25: Dispute Raised Notification', () => {
+    const itemId = '507f1f77bcf86cd799439181';
+    const finderId = '507f1f77bcf86cd799439182';
+    const ownerId = '507f1f77bcf86cd799439183';
+    const disputerId = '507f1f77bcf86cd799439184';
+    const savedDisputeId = '507f1f77bcf86cd799439185';
+
+    const mockDisputer = {
+      _id: disputerId,
+      name: 'Secret Disputer Name',
+      email: 'secret-disputer@campus.edu',
+      role: 'user',
+      tokenVersion: 0,
+      isVerified: true,
+    };
+
+    let disputerCookie;
+
+    beforeAll(() => {
+      const secret = process.env.JWT_SECRET;
+      disputerCookie = `token=${jwt.sign({ id: disputerId, userId: disputerId, role: 'user', tokenVersion: 0 }, secret, { expiresIn: '1h' })}; csrfToken=${csrfToken}`;
+    });
+
+    const mockAuthUser = (user) => {
+      const p = Promise.resolve(user);
+      p.select = jest.fn().mockResolvedValue(user);
+      User.findById.mockReturnValueOnce(p);
+    };
+
+    const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+    it('creates one dispute_raised notification for current owner without disputer info or reason', async () => {
+      mockAuthUser(mockDisputer);
+      const itemDoc = {
+        _id: itemId,
+        title: 'Silver Laptop Sleeve',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: daysAgo(2),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+      Claim.findOne.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({ _id: 'c-owner', itemId, status: 'approved', claimant: ownerId }),
+      });
+      Dispute.findOne.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(null) });
+      Dispute.mockImplementationOnce((data) => ({
+        ...data,
+        _id: savedDisputeId,
+        save: jest.fn().mockResolvedValue({ ...data, _id: savedDisputeId }),
+      }));
+      Activity.create.mockClear();
+      Activity.create.mockResolvedValueOnce([{}]);
+      Notification.create.mockClear();
+      Notification.create.mockResolvedValueOnce([{}]);
+
+      const reason = 'Unique private reason XYZ123';
+      const res = await request(app)
+        .post('/api/disputes')
+        .set('Cookie', [disputerCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ itemId, reason });
+
+      expect(res.status).toBe(201);
+      expect(Notification.create).toHaveBeenCalledTimes(1);
+      const [docs, opts] = Notification.create.mock.calls[0];
+      expect(docs).toHaveLength(1);
+      expect(docs[0].userId).toBe(ownerId);
+      expect(docs[0].type).toBe('dispute_raised');
+      expect(docs[0].itemId).toBe(itemId);
+      expect(docs[0].itemTitle).toBe('Silver Laptop Sleeve');
+      expect(docs[0].disputeId).toBe(savedDisputeId);
+      expect(docs[0].message).toContain('Silver Laptop Sleeve');
+      expect(docs[0].message).not.toContain(mockDisputer.name);
+      expect(docs[0].message).not.toContain(mockDisputer.email);
+      expect(docs[0].message).not.toContain(reason);
+      expect(opts).toEqual(expect.objectContaining({ session: expect.anything(), ordered: true }));
+    });
+
+    it('does not create a notification when dispute window has expired', async () => {
+      mockAuthUser(mockDisputer);
+      Item.findById.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({
+          _id: itemId,
+          title: 'Silver Laptop Sleeve',
+          custodyStatus: 'returned',
+          status: 'resolved',
+          postedBy: finderId,
+          handoverDate: daysAgo(10),
+        }),
+      });
+      Notification.create.mockClear();
+
+      const res = await request(app)
+        .post('/api/disputes')
+        .set('Cookie', [disputerCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ itemId, reason: 'Too late' });
+
+      expect(res.status).toBe(400);
+      expect(Notification.create).not.toHaveBeenCalled();
+    });
+
+    it('does not create a notification when a duplicate pending dispute exists', async () => {
+      mockAuthUser(mockDisputer);
+      Item.findById.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({
+          _id: itemId,
+          title: 'Silver Laptop Sleeve',
+          custodyStatus: 'returned',
+          status: 'resolved',
+          postedBy: finderId,
+          handoverDate: daysAgo(2),
+        }),
+      });
+      Claim.findOne.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({ _id: 'c-owner', itemId, status: 'approved', claimant: ownerId }),
+      });
+      Dispute.findOne.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({ _id: savedDisputeId, status: 'pending' }),
+      });
+      Notification.create.mockClear();
+
+      const res = await request(app)
+        .post('/api/disputes')
+        .set('Cookie', [disputerCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ itemId, reason: 'Duplicate attempt' });
+
+      expect(res.status).toBe(400);
+      expect(Notification.create).not.toHaveBeenCalled();
+    });
+
+    it('rolls back with 500 if notification creation fails', async () => {
+      mockAuthUser(mockDisputer);
+      const itemDoc = {
+        _id: itemId,
+        title: 'Silver Laptop Sleeve',
+        custodyStatus: 'returned',
+        status: 'resolved',
+        postedBy: finderId,
+        handoverDate: daysAgo(2),
+        save: jest.fn().mockResolvedValue(true),
+      };
+      Item.findById.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(itemDoc) });
+      Claim.findOne.mockReturnValueOnce({
+        session: jest.fn().mockResolvedValue({ _id: 'c-owner', itemId, status: 'approved', claimant: ownerId }),
+      });
+      Dispute.findOne.mockReturnValueOnce({ session: jest.fn().mockResolvedValue(null) });
+      Dispute.mockImplementationOnce((data) => ({
+        ...data,
+        _id: savedDisputeId,
+        save: jest.fn().mockResolvedValue({ ...data, _id: savedDisputeId }),
+      }));
+      Activity.create.mockResolvedValueOnce([{}]);
+      Notification.create.mockRejectedValueOnce(new Error('DB notification write failed'));
+
+      const res = await request(app)
+        .post('/api/disputes')
+        .set('Cookie', [disputerCookie])
+        .set('X-CSRF-Token', csrfToken)
+        .send({ itemId, reason: 'Trigger rollback' });
+
+      expect(res.status).toBe(500);
+    });
+  });
 });
 
